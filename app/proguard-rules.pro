@@ -1,0 +1,5 @@
+-keep class org.schabi.newpipe.** { *; }
+-dontwarn org.schabi.newpipe.**
+-dontwarn org.mozilla.javascript.**
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+-keep class com.sonara.music.data.local.backup.** { *; }
