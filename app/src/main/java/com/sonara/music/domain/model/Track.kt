@@ -84,11 +84,18 @@ data class Playlist(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+enum class StreamDelivery {
+    PROGRESSIVE,
+    HLS,
+    DASH
+}
+
 data class ResolvedStream(
     val url: String,
     val mimeType: String,
     val bitrateKbps: Int,
     val formatLabel: String = "OPUS",
+    val delivery: StreamDelivery = StreamDelivery.PROGRESSIVE,
     val headers: Map<String, String> = emptyMap(),
     val loudnessDb: Float? = null,
     val expiresAtEpochMs: Long? = null

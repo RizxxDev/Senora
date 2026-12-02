@@ -239,10 +239,10 @@ fun EqualizerScreen(
                         .padding(10.dp)
                 ) {
                     Text(
-                        text = if (dspState.isAttachedToAudioSession) {
-                            "Status DSP: Terhubung aktif ke audio session ExoPlayer."
-                        } else {
-                            "Status DSP: Siap — akan aktif otomatis saat audio mulai diputar."
+                        text = when {
+                            !dspState.enabled -> "Status DSP: Nonaktif (Pure Audio Passthrough — nyalakan sakelar di kanan atas untuk EQ)"
+                            dspState.isAttachedToAudioSession -> "Status DSP: 10-Band EQ aktif di audio session ExoPlayer."
+                            else -> "Status DSP: Siap — akan aktif otomatis saat audio mulai diputar."
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

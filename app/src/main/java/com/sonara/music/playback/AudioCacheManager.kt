@@ -35,6 +35,12 @@ class AudioCacheManager @Inject constructor(
     fun currentCacheBytes(): Long =
         cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
+    suspend fun removeCachedResource(key: String) = withContext(Dispatchers.IO) {
+        synchronized(this@AudioCacheManager) {
+            runCatching { simpleCache?.removeResource(key) }
+        }
+    }
+
     suspend fun clearCache() = withContext(Dispatchers.IO) {
         synchronized(this@AudioCacheManager) {
             runCatching {

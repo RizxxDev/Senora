@@ -288,6 +288,25 @@ fun NowPlayingSheet(
                 }
             }
 
+            if (!playbackState.errorMessage.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xCC991B1B))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = playbackState.errorMessage,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
             // Seekbar
             val duration = playbackState.durationMs.coerceAtLeast(1L)
             val sliderProgress = (playbackState.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)

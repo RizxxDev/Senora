@@ -35,7 +35,8 @@ class LocalMusicProvider @Inject constructor(
 
     override suspend fun resolveStream(
         externalId: String,
-        quality: AudioQuality
+        quality: AudioQuality,
+        preferHlsFallback: Boolean
     ): ResolvedStream {
         val track = getTrackDetails(externalId)
             ?: throw IllegalStateException("Local track not found: $externalId")

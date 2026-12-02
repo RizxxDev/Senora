@@ -33,7 +33,8 @@ interface MusicProvider {
 
     suspend fun resolveStream(
         externalId: String,
-        quality: AudioQuality = AudioQuality.HIGH
+        quality: AudioQuality = AudioQuality.HIGH,
+        preferHlsFallback: Boolean = false
     ): ResolvedStream
 
     suspend fun getRelatedTracks(externalId: String): List<Track> = emptyList()
@@ -82,8 +83,9 @@ class ProviderRegistry @Inject constructor(
     suspend fun resolveStream(
         sourceType: SourceType,
         externalId: String,
-        quality: AudioQuality = AudioQuality.HIGH
-    ): ResolvedStream = get(sourceType).resolveStream(externalId, quality)
+        quality: AudioQuality = AudioQuality.HIGH,
+        preferHlsFallback: Boolean = false
+    ): ResolvedStream = get(sourceType).resolveStream(externalId, quality, preferHlsFallback)
 
     suspend fun getRelatedTracks(track: Track): List<Track> =
         runCatching { get(track.sourceType).getRelatedTracks(track.externalId) }

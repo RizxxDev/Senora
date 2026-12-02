@@ -5,6 +5,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -12,6 +14,8 @@ import androidx.media3.session.SessionToken
 import com.sonara.music.data.local.SettingsRepository
 import com.sonara.music.data.provider.ProviderRegistry
 import com.sonara.music.data.repository.LibraryRepository
+import com.sonara.music.domain.model.SourceType
+import com.sonara.music.domain.model.StreamDelivery
 import com.sonara.music.domain.model.Track
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -60,7 +64,10 @@ class PlaybackController @Inject constructor(
     @ApplicationContext private val context: Context,
     private val libraryRepository: LibraryRepository,
     private val providerRegistry: ProviderRegistry,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val streamHeaderRegistry: StreamHeaderRegistry,
+    private val audioCacheManager: AudioCacheManager,
+    private val dspController: DspController
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -68,11 +75,13 @@ class PlaybackController @Inject constructor(
     private var connectJob: Job? = null
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var activeResolveJob: Job? = null
     private var autoplayFetchInProgress = false
 
     private val queueLookup = mutableMapOf<String, Track>()
     private var lastHistoryLoggedTrackId: String? = null
     private var activeTrackStartElapsedMs: Long = 0L
+    private var retryAttemptedTrackId: String? = null
 
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
@@ -86,6 +95,10 @@ class PlaybackController @Inject constructor(
                 controller = mediaController
                 attachPlayerListener(mediaController)
                 startProgressLoop()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorMessage = "Gagal terhubung ke layanan pemutar: ${err.localizedMessage}")
+                }
             }
         }
     }
@@ -93,7 +106,12 @@ class PlaybackController @Inject constructor(
     private fun attachPlayerListener(player: MediaController) {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                _uiState.update { it.copy(isPlaying = isPlaying) }
+                _uiState.update {
+                    it.copy(
+                        isPlaying = isPlaying,
+                        isBuffering = if (isPlaying) false else it.isBuffering
+                    )
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -101,7 +119,7 @@ class PlaybackController @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isBuffering = buffering,
-                        durationMs = player.duration.coerceAtLeast(0L)
+                        durationMs = if (player.duration > 0L) player.duration else it.durationMs
                     )
                 }
                 if (playbackState == Player.STATE_ENDED &&
@@ -119,7 +137,6 @@ class PlaybackController @Inject constructor(
                     setSleepTimer(SleepTimerMode.OFF)
                 }
 
-                // Log previous track listening duration
                 logCompletedSegmentIfNeeded()
 
                 val newTrack = mediaItem?.mediaId?.let { queueLookup[it] }
@@ -137,17 +154,47 @@ class PlaybackController @Inject constructor(
                     )
                 }
 
-                // Trigger Smart Autoplay / Radio when reaching the last track in queue
+                // If transitioned item is still a lazy `sonara://` placeholder (e.g. SoundCloud HLS),
+                // resolve it immediately into a real MediaItem with explicit MIME type so HLS works seamlessly.
+                val uriScheme = mediaItem?.localConfiguration?.uri?.scheme
+                if (newTrack != null && uriScheme == SonaraPlaybackService.SCHEME_SONARA) {
+                    resolveAndReplaceAtIndex(player.currentMediaItemIndex, newTrack, preferHlsFallback = false)
+                }
+
                 if (newTrack != null && player.currentMediaItemIndex >= player.mediaItemCount - 1) {
                     maybeEnqueueAutoplayRadio(newTrack)
                 }
             }
 
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            override fun onPlayerError(error: PlaybackException) {
+                val failedTrack = _uiState.value.currentTrack
+                val currentIdx = player.currentMediaItemIndex
+
+                // Automatic 1x recovery: clear cached stream & retry with HLS fallback for streaming tracks
+                if (failedTrack != null &&
+                    !failedTrack.isPlayableOffline &&
+                    retryAttemptedTrackId != failedTrack.id &&
+                    currentIdx in 0 until player.mediaItemCount
+                ) {
+                    retryAttemptedTrackId = failedTrack.id
+                    scope.launch {
+                        audioCacheManager.removeCachedResource(failedTrack.id)
+                        resolveAndReplaceAtIndex(
+                            index = currentIdx,
+                            track = failedTrack,
+                            preferHlsFallback = true,
+                            resumePositionMs = player.currentPosition.coerceAtLeast(0L)
+                        )
+                    }
+                    return
+                }
+
+                val detail = error.cause?.localizedMessage ?: error.localizedMessage ?: error.errorCodeName
                 _uiState.update {
                     it.copy(
+                        isPlaying = false,
                         isBuffering = false,
-                        errorMessage = "Gagal memutar audio: ${error.localizedMessage ?: error.errorCodeName}"
+                        errorMessage = "Gagal memutar (${error.errorCodeName}): $detail"
                     )
                 }
             }
@@ -155,27 +202,16 @@ class PlaybackController @Inject constructor(
     }
 
     fun playTrack(track: Track, queue: List<Track> = listOf(track)) {
-        scope.launch {
+        activeResolveJob?.cancel()
+        activeResolveJob = scope.launch {
             val normalizedQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
-            withContext(Dispatchers.IO) {
-                normalizedQueue.forEach { libraryRepository.upsertTrack(it) }
-            }
-            ensureConnected()
-            val player = controller ?: return@launch
+            val startIndex = normalizedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
 
             queueLookup.clear()
             normalizedQueue.forEach { queueLookup[it.id] = it }
+            retryAttemptedTrackId = null
 
-            val startIndex = normalizedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-            val mediaItems = normalizedQueue.map(::toMediaItem)
-
-            activeTrackStartElapsedMs = System.currentTimeMillis()
-            lastHistoryLoggedTrackId = null
-
-            player.setMediaItems(mediaItems, startIndex, 0L)
-            player.prepare()
-            player.play()
-
+            // Show track immediately in buffering state (never fake isPlaying before audio actually plays)
             _uiState.update {
                 it.copy(
                     currentTrack = track,
@@ -183,15 +219,131 @@ class PlaybackController @Inject constructor(
                     currentIndex = startIndex,
                     durationMs = track.durationMs,
                     positionMs = 0L,
-                    isPlaying = true,
+                    isPlaying = false,
+                    isBuffering = true,
                     errorMessage = null
                 )
             }
+
+            withContext(Dispatchers.IO) {
+                normalizedQueue.forEach { libraryRepository.upsertTrack(it) }
+            }
+
+            ensureConnected()
+            val player = controller ?: run {
+                _uiState.update {
+                    it.copy(isBuffering = false, errorMessage = "MediaController belum siap. Coba ketuk lagi.")
+                }
+                return@launch
+            }
+
+            // Resolve the starting track's real stream URL & MIME type (supports Progressive, SoundCloud HLS, YouTube HLS/Opus/M4A)
+            val resolvedStartItem = runCatching {
+                buildResolvedMediaItem(track, preferHlsFallback = false)
+            }.getOrElse { err ->
+                _uiState.update {
+                    it.copy(
+                        isBuffering = false,
+                        isPlaying = false,
+                        errorMessage = "Gagal mengambil stream: ${err.localizedMessage ?: "cek koneksi internet"}"
+                    )
+                }
+                return@launch
+            }
+
+            val mediaItems = normalizedQueue.mapIndexed { idx, item ->
+                if (idx == startIndex) resolvedStartItem else toLazyMediaItem(item)
+            }
+
+            activeTrackStartElapsedMs = System.currentTimeMillis()
+            lastHistoryLoggedTrackId = null
+
+            player.volume = 1f
+            player.setMediaItems(mediaItems, startIndex, 0L)
+            player.prepare()
+            player.play()
 
             if (startIndex >= normalizedQueue.lastIndex) {
                 maybeEnqueueAutoplayRadio(track)
             }
         }
+    }
+
+    private fun resolveAndReplaceAtIndex(
+        index: Int,
+        track: Track,
+        preferHlsFallback: Boolean,
+        resumePositionMs: Long = 0L
+    ) {
+        activeResolveJob?.cancel()
+        activeResolveJob = scope.launch {
+            _uiState.update { it.copy(isBuffering = true, errorMessage = null) }
+            val resolvedItem = runCatching {
+                buildResolvedMediaItem(track, preferHlsFallback = preferHlsFallback)
+            }.getOrElse { err ->
+                _uiState.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                        errorMessage = "Gagal memuat stream: ${err.localizedMessage ?: "error"}"
+                    )
+                }
+                return@launch
+            }
+
+            val player = controller ?: return@launch
+            if (index in 0 until player.mediaItemCount) {
+                player.replaceMediaItem(index, resolvedItem)
+                if (resumePositionMs > 0L) player.seekTo(index, resumePositionMs)
+                player.volume = 1f
+                player.prepare()
+                player.play()
+            }
+        }
+    }
+
+    private suspend fun buildResolvedMediaItem(
+        track: Track,
+        preferHlsFallback: Boolean
+    ): MediaItem {
+        if (track.isPlayableOffline && !track.localFileUri.isNullOrBlank()) {
+            dspController.updateTrackLoudnessDb(null)
+            return MediaItem.Builder()
+                .setMediaId(track.id)
+                .setUri(Uri.parse(track.localFileUri))
+                .setMediaMetadata(buildMetadata(track))
+                .build()
+        }
+
+        val quality = withContext(Dispatchers.IO) { settingsRepository.getSnapshot().audioQuality }
+        val stream = withContext(Dispatchers.IO) {
+            providerRegistry.resolveStream(
+                sourceType = track.sourceType,
+                externalId = track.externalId,
+                quality = quality,
+                preferHlsFallback = preferHlsFallback
+            )
+        }
+
+        streamHeaderRegistry.register(stream.url, stream.headers)
+        dspController.updateTrackLoudnessDb(stream.loudnessDb)
+
+        val builder = MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(Uri.parse(stream.url))
+            .setMediaMetadata(buildMetadata(track))
+
+        when (stream.delivery) {
+            StreamDelivery.HLS -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            StreamDelivery.DASH -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
+            StreamDelivery.PROGRESSIVE -> {
+                builder.setCustomCacheKey(track.id)
+                if (stream.mimeType.isNotBlank()) {
+                    builder.setMimeType(stream.mimeType)
+                }
+            }
+        }
+        return builder.build()
     }
 
     fun addToQueueNext(track: Track) {
@@ -206,7 +358,7 @@ class PlaybackController @Inject constructor(
                 return@launch
             }
             val insertIdx = (player.currentMediaItemIndex + 1).coerceAtMost(player.mediaItemCount)
-            player.addMediaItem(insertIdx, toMediaItem(track))
+            player.addMediaItem(insertIdx, toLazyMediaItem(track))
             val updatedQueue = _uiState.value.queue.toMutableList().apply {
                 add(insertIdx.coerceAtMost(size), track)
             }
@@ -216,7 +368,16 @@ class PlaybackController @Inject constructor(
 
     fun togglePlayPause() {
         val player = controller ?: return
-        if (player.isPlaying) player.pause() else player.play()
+        if (player.playbackState == Player.STATE_IDLE && _uiState.value.currentTrack != null) {
+            playTrack(_uiState.value.currentTrack!!, _uiState.value.queue)
+            return
+        }
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            player.volume = 1f
+            player.play()
+        }
     }
 
     fun seekTo(positionMs: Long) {
@@ -323,7 +484,7 @@ class PlaybackController @Inject constructor(
                     val player = controller ?: return@launch
                     related.forEach { track ->
                         queueLookup[track.id] = track
-                        player.addMediaItem(toMediaItem(track))
+                        player.addMediaItem(toLazyMediaItem(track))
                     }
                     _uiState.update { it.copy(queue = it.queue + related) }
                 }
@@ -340,24 +501,24 @@ class PlaybackController @Inject constructor(
                 val player = controller
                 if (player != null && player.isPlaying) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
-                    val dur = player.duration.coerceAtLeast(_uiState.value.durationMs)
+                    val realDur = player.duration
+                    val dur = if (realDur > 0L) realDur else _uiState.value.durationMs
                     _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
 
-                    // Smooth crossfade fade-out ramp near track end when enabled
+                    // Smooth crossfade only when real duration is known and valid
                     val crossfadeSec = settingsRepository.getSnapshot().crossfadeSeconds
-                    if (crossfadeSec > 0 && dur > 15_000L && player.hasNextMediaItem()) {
-                        val remainingMs = dur - pos
+                    if (crossfadeSec > 0 && realDur > 20_000L && player.hasNextMediaItem()) {
+                        val remainingMs = realDur - pos
                         val fadeWindowMs = crossfadeSec * 1000L
                         if (remainingMs in 1..fadeWindowMs) {
-                            player.volume = (remainingMs.toFloat() / fadeWindowMs).coerceIn(0.15f, 1f)
-                        } else if (pos < fadeWindowMs / 2 && player.volume < 1f) {
-                            player.volume = (pos.toFloat() / (fadeWindowMs / 2f)).coerceIn(0.2f, 1f)
+                            player.volume = (remainingMs.toFloat() / fadeWindowMs).coerceIn(0.2f, 1f)
                         } else if (player.volume < 0.99f) {
                             player.volume = 1f
                         }
+                    } else if (player.volume < 0.99f) {
+                        player.volume = 1f
                     }
 
-                    // Record listening history once the user passes 25s of playback
                     val current = _uiState.value.currentTrack
                     if (current != null && pos >= 25_000L && lastHistoryLoggedTrackId != current.id) {
                         lastHistoryLoggedTrackId = current.id
@@ -394,28 +555,28 @@ class PlaybackController @Inject constructor(
         }
     }
 
-    private fun toMediaItem(track: Track): MediaItem {
+    private fun buildMetadata(track: Track): MediaMetadata = MediaMetadata.Builder()
+        .setTitle(track.title)
+        .setArtist(track.artist)
+        .setAlbumTitle(track.album)
+        .apply {
+            if (!track.artworkUri.isNullOrBlank()) {
+                setArtworkUri(Uri.parse(track.artworkUri))
+            }
+        }
+        .build()
+
+    private fun toLazyMediaItem(track: Track): MediaItem {
         val uri = if (track.isPlayableOffline && !track.localFileUri.isNullOrBlank()) {
             Uri.parse(track.localFileUri)
         } else {
             SonaraPlaybackService.buildResolvableUri(track.id)
         }
 
-        val metadata = MediaMetadata.Builder()
-            .setTitle(track.title)
-            .setArtist(track.artist)
-            .setAlbumTitle(track.album)
-            .apply {
-                if (!track.artworkUri.isNullOrBlank()) {
-                    setArtworkUri(Uri.parse(track.artworkUri))
-                }
-            }
-            .build()
-
         return MediaItem.Builder()
             .setMediaId(track.id)
             .setUri(uri)
-            .setMediaMetadata(metadata)
+            .setMediaMetadata(buildMetadata(track))
             .build()
     }
 }

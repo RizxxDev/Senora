@@ -166,6 +166,18 @@ class SonaraViewModel @Inject constructor(
         refreshStorageStats()
         loadTrending()
         observeCurrentTrackForLyrics()
+        observePlaybackErrors()
+    }
+
+    private fun observePlaybackErrors() {
+        viewModelScope.launch {
+            playbackState
+                .map { it.errorMessage }
+                .distinctUntilChanged()
+                .collectLatest { err ->
+                    if (!err.isNullOrBlank()) emitToast(err)
+                }
+        }
     }
 
     private fun observeCurrentTrackForLyrics() {
