@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -64,16 +63,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import com.sonara.music.data.local.SonaraSettings
+import com.sonara.music.data.local.SurfaceStyle
 import com.sonara.music.domain.model.Track
 import com.sonara.music.playback.DspState
 import com.sonara.music.playback.PlaybackUiState
 import com.sonara.music.playback.SleepTimerMode
 import com.sonara.music.ui.LyricsUiState
+import com.sonara.music.ui.components.ContinuousSquircleShape
 import com.sonara.music.ui.components.TrackArtwork
 import com.sonara.music.ui.components.rememberArtworkPalette
+import com.sonara.music.ui.components.sonaraGlassSurface
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 @Stable
 class SonaraPlayerSheetState {
@@ -118,22 +120,15 @@ fun rememberSonaraPlayerSheetState(): SonaraPlayerSheetState = remember {
     SonaraPlayerSheetState()
 }
 
-/**
- * Metrolist-style draggable expandable player sheet:
- * - Collapsed (progress = 0f): Subtle album-tinted floating MiniPlayer above the Pill Dock
- *   supporting tap-to-expand, vertical drag-up, and horizontal swipe skip.
- * - Expanded (progress = 1f): Edge-to-edge Dynamic Mesh Now Playing with Up Next & Karaoke Lyrics drawer.
- */
 @Composable
 fun ExpandablePlayerSheet(
     sheetState: SonaraPlayerSheetState,
     playbackState: PlaybackUiState,
     lyricsState: LyricsUiState,
     dspState: DspState,
+    settings: SonaraSettings,
     downloadProgress: Float?,
-    showRomaji: Boolean,
-    showTranslation: Boolean,
-    autoplayEnabled: Boolean,
+    dockCollapseFraction: Float,
     drawerTab: PlayerDrawerTab?,
     onDrawerTabChange: (PlayerDrawerTab?) -> Unit,
     onTogglePlay: () -> Unit,
@@ -148,30 +143,38 @@ fun ExpandablePlayerSheet(
     onToggleAutoplay: () -> Unit,
     onToggleRomaji: () -> Unit,
     onToggleTranslation: () -> Unit,
+    onToggleFloatingLyrics: () -> Unit,
+    onOpenShareLyrics: (Int) -> Unit,
     onOpenEq: () -> Unit,
     onSelectSleepTimer: (SleepTimerMode) -> Unit,
     onSetSpeedPitch: (Float, Float) -> Unit,
     onJumpToQueueIndex: (Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
+    onMoveQueueItem: (Int, Int) -> Unit,
+    onToggleQueueLock: () -> Unit,
+    onRemovePlayedFromQueue: () -> Unit,
+    onClearUpcomingQueue: () -> Unit,
+    onSaveQueueAsPlaylist: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val track = playbackState.currentTrack ?: return
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val navBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dockClearanceDp = 86.dp + navBottomDp
+    val baseDockClearance = lerp(84.dp + navBottomDp, 12.dp + navBottomDp, dockCollapseFraction.coerceIn(0f, 1f))
     val palette = rememberArtworkPalette(track.artworkUri, track.title)
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val fullHeightDp = maxHeight
         val collapsedHeightDp = 70.dp
-        val fullRangePx = with(density) { (fullHeightDp - collapsedHeightDp - dockClearanceDp).toPx().coerceAtLeast(1f) }
+        val fullRangePx = with(density) { (fullHeightDp - collapsedHeightDp - baseDockClearance).toPx().coerceAtLeast(1f) }
 
         val progress = sheetState.progress.coerceIn(0f, 1f)
         val currentHeightDp = lerp(collapsedHeightDp, fullHeightDp, progress)
-        val currentBottomOffsetDp = lerp(dockClearanceDp, 0.dp, progress)
+        val currentBottomOffsetDp = lerp(baseDockClearance, 0.dp, progress)
         val horizontalPadDp = lerp(14.dp, 0.dp, progress)
         val cornerRadiusDp = lerp(22.dp, 0.dp, progress)
+        val containerShape = if (cornerRadiusDp > 0.dp) ContinuousSquircleShape(cornerRadiusDp) else RoundedCornerShape(0.dp)
 
         val collapseDragModifier = if (drawerTab == null) {
             Modifier.pointerInput(fullRangePx) {
@@ -208,13 +211,12 @@ fun ExpandablePlayerSheet(
                 .padding(horizontal = horizontalPadDp)
                 .fillMaxWidth()
                 .height(currentHeightDp)
-                .clip(RoundedCornerShape(cornerRadiusDp)),
-            shape = RoundedCornerShape(cornerRadiusDp),
+                .clip(containerShape),
+            shape = containerShape,
             color = Color(0xFF0A0A0F),
             shadowElevation = if (progress < 0.98f) 14.dp else 0.dp
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Expanded Full Player Layer
                 val fullAlpha = ((progress - 0.12f) / 0.88f).coerceIn(0f, 1f)
                 if (progress > 0.04f) {
                     Box(
@@ -226,10 +228,8 @@ fun ExpandablePlayerSheet(
                             playbackState = playbackState,
                             lyricsState = lyricsState,
                             dspState = dspState,
+                            settings = settings,
                             downloadProgress = downloadProgress,
-                            showRomaji = showRomaji,
-                            showTranslation = showTranslation,
-                            autoplayEnabled = autoplayEnabled,
                             drawerTab = drawerTab,
                             collapseDragModifier = collapseDragModifier,
                             onDrawerTabChange = onDrawerTabChange,
@@ -246,16 +246,23 @@ fun ExpandablePlayerSheet(
                             onToggleAutoplay = onToggleAutoplay,
                             onToggleRomaji = onToggleRomaji,
                             onToggleTranslation = onToggleTranslation,
+                            onToggleFloatingLyrics = onToggleFloatingLyrics,
+                            onOpenShareLyrics = onOpenShareLyrics,
                             onOpenEq = onOpenEq,
                             onSelectSleepTimer = onSelectSleepTimer,
                             onSetSpeedPitch = onSetSpeedPitch,
                             onJumpToQueueIndex = onJumpToQueueIndex,
-                            onRemoveFromQueue = onRemoveFromQueue
+                            onRemoveFromQueue = onRemoveFromQueue,
+                            onMoveQueueItem = onMoveQueueItem,
+                            onToggleQueueLock = onToggleQueueLock,
+                            onRemovePlayedFromQueue = onRemovePlayedFromQueue,
+                            onClearUpcomingQueue = onClearUpcomingQueue,
+                            onSaveQueueAsPlaylist = onSaveQueueAsPlaylist
                         )
                     }
                 }
 
-                // Collapsed Floating MiniPlayer Layer (Sonara Signature subtle album tint)
+                // Collapsed Floating MiniPlayer Layer (Sonara Signature Liquid Glass + album tint)
                 val miniAlpha = (1f - progress * 2.8f).coerceIn(0f, 1f)
                 if (miniAlpha > 0.01f) {
                     val touchSlop = LocalViewConfiguration.current.touchSlop
@@ -270,20 +277,25 @@ fun ExpandablePlayerSheet(
                         (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
                     } else 0f
 
-                    val miniBrush = Brush.horizontalGradient(
-                        colors = listOf(
-                            palette.primary.copy(alpha = 0.42f),
-                            Color(0xEE171720),
-                            palette.secondary.copy(alpha = 0.34f)
+                    val isGlass = settings.surfaceStyle == SurfaceStyle.GLASS
+                    val miniBrush = if (isGlass) {
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                palette.primary.copy(alpha = 0.44f),
+                                Color(0xEB16161F),
+                                palette.secondary.copy(alpha = 0.36f)
+                            )
                         )
-                    )
+                    } else {
+                        Brush.horizontalGradient(listOf(Color(0xFF1A1A22), Color(0xFF1A1A22)))
+                    }
 
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .alpha(miniAlpha)
+                            .sonaraGlassSurface(shape = containerShape, tint = Color.Transparent, borderAlpha = 0.22f)
                             .background(miniBrush)
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(cornerRadiusDp))
                             .pointerInput(track.id, fullRangePx) {
                                 val velocityTracker = VelocityTracker()
                                 awaitEachGesture {
@@ -291,7 +303,7 @@ fun ExpandablePlayerSheet(
                                     velocityTracker.resetTracking()
                                     var totalDx = 0f
                                     var totalDy = 0f
-                                    var axis: Int = 0 // 0 = undecided, 1 = horizontal, 2 = vertical
+                                    var axis = 0
 
                                     while (true) {
                                         val event = awaitPointerEvent()

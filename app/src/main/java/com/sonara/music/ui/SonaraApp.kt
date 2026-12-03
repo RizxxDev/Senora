@@ -2,17 +2,23 @@ package com.sonara.music.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,6 +51,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
@@ -52,18 +62,23 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sonara.music.PendingAlarmLaunch
 import com.sonara.music.data.local.AppThemeMode
 import com.sonara.music.domain.model.Playlist
 import com.sonara.music.domain.model.Track
+import com.sonara.music.lyrics.FloatingLyricsService
+import com.sonara.music.ui.alarm.AlarmScreen
 import com.sonara.music.ui.components.AddToPlaylistBottomSheet
 import com.sonara.music.ui.components.DockTab
 import com.sonara.music.ui.components.FloatingGlassPillDock
 import com.sonara.music.ui.components.TrackActionBottomSheet
+import com.sonara.music.ui.components.rememberArtworkPalette
 import com.sonara.music.ui.equalizer.EqualizerScreen
 import com.sonara.music.ui.home.HomeScreen
 import com.sonara.music.ui.importer.ImporterScreen
 import com.sonara.music.ui.library.CollectionDetailScreen
 import com.sonara.music.ui.library.LibraryScreen
+import com.sonara.music.ui.lyrics.LyricsShareCardSheet
 import com.sonara.music.ui.player.ExpandablePlayerSheet
 import com.sonara.music.ui.player.PlayerDrawerTab
 import com.sonara.music.ui.player.rememberSonaraPlayerSheetState
@@ -71,6 +86,7 @@ import com.sonara.music.ui.search.SearchScreen
 import com.sonara.music.ui.settings.SettingsScreen
 import com.sonara.music.ui.settings.StatsScreen
 import com.sonara.music.ui.theme.SonaraTheme
+import com.sonara.music.ui.you.YouScreen
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -81,6 +97,7 @@ private sealed interface OverlayRoute {
     data object Importer : OverlayRoute
     data object Stats : OverlayRoute
     data object Settings : OverlayRoute
+    data object Alarms : OverlayRoute
     data class PlaylistDetail(val playlist: Playlist) : OverlayRoute
     data class FolderDetail(val folderPath: String, val displayName: String) : OverlayRoute
     data class ArtistDetail(val artistName: String) : OverlayRoute
@@ -93,7 +110,11 @@ private data class TrackMenuTarget(
 )
 
 @Composable
-fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
+fun SonaraApp(
+    pendingAlarmLaunch: PendingAlarmLaunch? = null,
+    onAlarmLaunchConsumed: () -> Unit = {},
+    viewModel: SonaraViewModel = hiltViewModel()
+) {
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -107,6 +128,9 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
     val recentlyPlayed by viewModel.recentlyPlayed.collectAsStateWithLifecycle()
     val trendingTracks by viewModel.trendingTracks.collectAsStateWithLifecycle()
     val stats by viewModel.listeningStats.collectAsStateWithLifecycle()
+    val streakInfo by viewModel.streakInfo.collectAsStateWithLifecycle()
+    val recapSummary by viewModel.recapSummary.collectAsStateWithLifecycle()
+    val alarms by viewModel.alarms.collectAsStateWithLifecycle()
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val importerState by viewModel.importerState.collectAsStateWithLifecycle()
@@ -128,10 +152,72 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
     var activeTab by remember { mutableStateOf(DockTab.HOME) }
     var overlayRoute by remember { mutableStateOf<OverlayRoute>(OverlayRoute.None) }
     var trackMenuTarget by remember { mutableStateOf<TrackMenuTarget?>(null) }
-    var trackForPlaylistPicker by remember { mutableStateOf<Track?>(null) }
+    var tracksForPlaylistPicker by remember { mutableStateOf<List<Track>>(emptyList()) }
     var playerDrawerTab by remember { mutableStateOf<PlayerDrawerTab?>(null) }
+    var shareLyricsInitialLine by remember { mutableStateOf<Int?>(null) }
 
     val playerSheetState = rememberSonaraPlayerSheetState()
+
+    // Handle Music Alarm playback trigger when MainActivity launches from AlarmReceiver
+    LaunchedEffect(pendingAlarmLaunch?.nonce) {
+        val alarm = pendingAlarmLaunch ?: return@LaunchedEffect
+        viewModel.triggerAlarmPlayback(alarm.playlistId, alarm.shuffle)
+        onAlarmLaunchConsumed()
+    }
+
+    // Sync Floating Lyrics overlay service lifecycle with permission check
+    val toggleFloatingLyrics: (Boolean) -> Unit = { desired ->
+        if (desired) {
+            if (Settings.canDrawOverlays(context)) {
+                viewModel.setFloatingLyricsEnabled(true)
+                runCatching { context.startService(Intent(context, FloatingLyricsService::class.java)) }
+            } else {
+                viewModel.setFloatingLyricsEnabled(false)
+                viewModel.emitToast("Izinkan \"Tampilkan di atas aplikasi lain\" untuk Lirik Mengambang")
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(intent) }
+            }
+        } else {
+            viewModel.setFloatingLyricsEnabled(false)
+            runCatching { context.stopService(Intent(context, FloatingLyricsService::class.java)) }
+        }
+    }
+
+    LaunchedEffect(settings.floatingLyricsEnabled) {
+        if (settings.floatingLyricsEnabled && Settings.canDrawOverlays(context)) {
+            runCatching { context.startService(Intent(context, FloatingLyricsService::class.java)) }
+        } else if (!settings.floatingLyricsEnabled) {
+            runCatching { context.stopService(Intent(context, FloatingLyricsService::class.java)) }
+        }
+    }
+
+    // Auto-collapsing Pill Dock on Scroll
+    var rawDockCollapse by remember { mutableFloatStateOf(0f) }
+    val dockCollapseFraction by animateFloatAsState(
+        targetValue = if (settings.collapseDockOnScroll) rawDockCollapse else 0f,
+        animationSpec = tween(180),
+        label = "dockCollapse"
+    )
+    LaunchedEffect(activeTab, settings.collapseDockOnScroll) {
+        rawDockCollapse = 0f
+    }
+    val dockNestedScrollConnection = remember(settings.collapseDockOnScroll) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (!settings.collapseDockOnScroll) return Offset.Zero
+                val dy = available.y
+                if (dy < -8f) {
+                    rawDockCollapse = (rawDockCollapse - dy / 140f).coerceIn(0f, 1f)
+                } else if (dy > 8f) {
+                    rawDockCollapse = (rawDockCollapse - dy / 140f).coerceIn(0f, 1f)
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -140,8 +226,20 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
         }
     }
 
-    // Dynamic system bar icon contrast based on theme + player expansion
-    val useDarkSystemBarIcons = settings.themeMode == AppThemeMode.LIGHT && !playerSheetState.isExpanded
+    // Extract active track palette to tint the entire app dynamically when ColorSource == COVER
+    val activeTrack = playbackState.currentTrack
+    val activePalette = rememberArtworkPalette(
+        artworkUri = activeTrack?.artworkUri,
+        fallbackKey = activeTrack?.title ?: "Sonara"
+    )
+
+    val systemDark = isSystemInDarkTheme()
+    val effectiveIsLightBg = when (settings.themeMode) {
+        AppThemeMode.LIGHT -> true
+        AppThemeMode.SYSTEM -> !systemDark
+        else -> false
+    }
+    val useDarkSystemBarIcons = effectiveIsLightBg && !playerSheetState.isExpanded
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
@@ -149,7 +247,6 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
         controller.isAppearanceLightNavigationBars = useDarkSystemBarIcons
     }
 
-    // Request scoped audio & notification permissions once
     val requiredAudioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
@@ -176,28 +273,37 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
     }
 
     BackHandler(
-        enabled = trackMenuTarget != null ||
-            trackForPlaylistPicker != null ||
+        enabled = shareLyricsInitialLine != null ||
+            trackMenuTarget != null ||
+            tracksForPlaylistPicker.isNotEmpty() ||
             playerDrawerTab != null ||
             playerSheetState.isExpanded ||
             overlayRoute != OverlayRoute.None
     ) {
         when {
+            shareLyricsInitialLine != null -> shareLyricsInitialLine = null
             trackMenuTarget != null -> trackMenuTarget = null
-            trackForPlaylistPicker != null -> trackForPlaylistPicker = null
+            tracksForPlaylistPicker.isNotEmpty() -> tracksForPlaylistPicker = emptyList()
             playerDrawerTab != null -> playerDrawerTab = null
             playerSheetState.isExpanded -> scope.launch { playerSheetState.collapse() }
             overlayRoute != OverlayRoute.None -> overlayRoute = OverlayRoute.None
         }
     }
 
-    SonaraTheme(themeMode = settings.themeMode, fontStyle = settings.fontStyle) {
+    SonaraTheme(
+        themeMode = settings.themeMode,
+        fontStyle = settings.fontStyle,
+        surfaceStyle = settings.surfaceStyle,
+        colorSource = settings.colorSource,
+        customAccentArgb = settings.customAccentArgb,
+        dynamicSeedColor = if (activeTrack != null) activePalette.primary else null
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            // Main 3-Tab Content Layer
+            // Main 4-Tab Content Layer
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -240,8 +346,10 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                         pinnedPlaylists = playlists.filter { it.isPinned }.ifEmpty { playlists.take(6) },
                         trendingTracks = trendingTracks,
                         stats = stats,
+                        streakDays = streakInfo.currentStreakDays,
                         activeTrackId = playbackState.currentTrack?.id,
                         dspEnabled = dspState.enabled,
+                        nestedScrollConnection = dockNestedScrollConnection,
                         onPlayTrack = viewModel::playTrack,
                         onOpenTrackMenu = { trackMenuTarget = TrackMenuTarget(it) },
                         onOpenPlaylist = { overlayRoute = OverlayRoute.PlaylistDetail(it) },
@@ -260,6 +368,7 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                         localTracks = localTracks,
                         recentSearches = settings.recentSearches,
                         activeTrackId = playbackState.currentTrack?.id,
+                        nestedScrollConnection = dockNestedScrollConnection,
                         onQueryChange = viewModel::updateSearchQuery,
                         onSearchSubmit = viewModel::executeSearch,
                         onSelectSource = viewModel::selectSearchSource,
@@ -272,6 +381,7 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                         selectedSourceFilter = librarySourceFilter,
                         selectedSort = librarySort,
                         viewMode = libraryViewMode,
+                        gridSize = settings.libraryGridSize,
                         tracks = filteredLibraryTracks,
                         playlists = playlists,
                         folderGroups = folderGroups,
@@ -282,10 +392,12 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                         cacheMb = cacheBytes / (1024L * 1024L),
                         maxCacheMb = settings.autoCacheMaxMb,
                         minDurationSec = settings.localMinDurationSec,
+                        nestedScrollConnection = dockNestedScrollConnection,
                         onSelectCategory = viewModel::setLibraryCategory,
                         onSelectSourceFilter = viewModel::setLibrarySourceFilter,
                         onSelectSort = viewModel::setLibrarySort,
                         onToggleViewMode = viewModel::toggleLibraryViewMode,
+                        onToggleGridSize = viewModel::toggleLibraryGridSize,
                         onScanLocal = { viewModel.syncLocalLibrary(showFeedback = true) },
                         onCreatePlaylist = { viewModel.createPlaylist(it) },
                         onOpenPlaylist = { overlayRoute = OverlayRoute.PlaylistDetail(it) },
@@ -300,12 +412,37 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                             overlayRoute = OverlayRoute.Settings
                         },
                         onPlayTrack = viewModel::playTrack,
-                        onOpenTrackMenu = { trackMenuTarget = TrackMenuTarget(it) }
+                        onSwipePlayNext = viewModel::playNext,
+                        onOpenTrackMenu = { trackMenuTarget = TrackMenuTarget(it) },
+                        onBatchPlayNext = viewModel::batchPlayNext,
+                        onBatchFavorite = viewModel::batchFavorite,
+                        onBatchDownload = viewModel::batchDownload,
+                        onBatchAddToPlaylist = { tracks -> tracksForPlaylistPicker = tracks }
+                    )
+
+                    DockTab.YOU -> YouScreen(
+                        recap = recapSummary,
+                        stats = stats,
+                        recentlyPlayed = recentlyPlayed,
+                        activeTrackId = playbackState.currentTrack?.id,
+                        dspEnabled = dspState.enabled,
+                        alarmCount = alarms.count { it.enabled },
+                        nestedScrollConnection = dockNestedScrollConnection,
+                        onPlayTrack = viewModel::playTrack,
+                        onOpenTrackMenu = { trackMenuTarget = TrackMenuTarget(it) },
+                        onOpenEq = { overlayRoute = OverlayRoute.Eq },
+                        onOpenAlarms = { overlayRoute = OverlayRoute.Alarms },
+                        onOpenImporter = { overlayRoute = OverlayRoute.Importer },
+                        onOpenStats = { overlayRoute = OverlayRoute.Stats },
+                        onOpenSettings = {
+                            viewModel.refreshStorageStats()
+                            overlayRoute = OverlayRoute.Settings
+                        }
                     )
                 }
             }
 
-            // Secondary Overlay Screens with Smooth Slide Transition
+            // Secondary Overlay Screens
             AnimatedVisibility(
                 visible = overlayRoute != OverlayRoute.None,
                 enter = slideInHorizontally(initialOffsetX = { it / 4 }) + fadeIn(),
@@ -360,6 +497,15 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                             }
                         )
 
+                        OverlayRoute.Alarms -> AlarmScreen(
+                            alarms = alarms,
+                            playlists = playlists,
+                            onBack = { overlayRoute = OverlayRoute.None },
+                            onAddAlarm = viewModel::addOrUpdateAlarm,
+                            onToggleAlarm = viewModel::toggleAlarm,
+                            onDeleteAlarm = viewModel::deleteAlarm
+                        )
+
                         OverlayRoute.Settings -> SettingsScreen(
                             settings = settings,
                             cacheBytes = cacheBytes,
@@ -367,6 +513,19 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                             onBack = { overlayRoute = OverlayRoute.None },
                             onSelectTheme = viewModel::setThemeMode,
                             onSelectFont = viewModel::setFontStyle,
+                            onSelectSurfaceStyle = viewModel::setSurfaceStyle,
+                            onSelectColorSource = viewModel::setColorSource,
+                            onSelectCustomAccent = viewModel::setCustomAccentArgb,
+                            onToggleCollapseDockOnScroll = viewModel::setCollapseDockOnScroll,
+                            onSelectPlayerBg = viewModel::setPlayerBackgroundStyle,
+                            onSelectSliderStyle = viewModel::setSliderStyle,
+                            onToggleLyricsBlur = viewModel::setLyricsBlurInactive,
+                            onToggleLyricsIntervalDots = viewModel::setLyricsIntervalDots,
+                            onSelectLyricsAlignment = viewModel::setLyricsAlignment,
+                            onSelectLyricsTextScale = viewModel::setLyricsTextScale,
+                            onToggleFloatingLyrics = toggleFloatingLyrics,
+                            onOpenAlarms = { overlayRoute = OverlayRoute.Alarms },
+                            onFeedback = viewModel::emitToast,
                             onSelectQuality = viewModel::setAudioQuality,
                             onSelectCacheLimitMb = viewModel::setAutoCacheMaxMb,
                             onClearCache = viewModel::clearAudioCache,
@@ -393,6 +552,7 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                                 onBack = { overlayRoute = OverlayRoute.None },
                                 onPlayTrack = viewModel::playTrack,
                                 onPlayShuffled = viewModel::playShuffled,
+                                onSwipePlayNext = viewModel::playNext,
                                 onOpenTrackMenu = { track, plId ->
                                     trackMenuTarget = TrackMenuTarget(track, plId)
                                 }
@@ -412,6 +572,7 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                                 onBack = { overlayRoute = OverlayRoute.None },
                                 onPlayTrack = viewModel::playTrack,
                                 onPlayShuffled = viewModel::playShuffled,
+                                onSwipePlayNext = viewModel::playNext,
                                 onOpenTrackMenu = { track, _ ->
                                     trackMenuTarget = TrackMenuTarget(track)
                                 }
@@ -431,6 +592,7 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                                 onBack = { overlayRoute = OverlayRoute.None },
                                 onPlayTrack = viewModel::playTrack,
                                 onPlayShuffled = viewModel::playShuffled,
+                                onSwipePlayNext = viewModel::playNext,
                                 onOpenTrackMenu = { track, _ ->
                                     trackMenuTarget = TrackMenuTarget(track)
                                 }
@@ -450,6 +612,7 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                                 onBack = { overlayRoute = OverlayRoute.None },
                                 onPlayTrack = viewModel::playTrack,
                                 onPlayShuffled = viewModel::playShuffled,
+                                onSwipePlayNext = viewModel::playNext,
                                 onOpenTrackMenu = { track, _ ->
                                     trackMenuTarget = TrackMenuTarget(track)
                                 }
@@ -459,16 +622,17 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                 }
             }
 
-            // Floating Glass Pill Navigation Dock (hides smoothly as Player expands)
-            val dockAlpha = (1f - playerSheetState.progress * 2.5f).coerceIn(0f, 1f)
-            if (overlayRoute == OverlayRoute.None && dockAlpha > 0.01f) {
+            // Floating Glass Pill Navigation Dock (hides on scroll & as player expands)
+            val dockVisibility = ((1f - playerSheetState.progress * 2.5f) * (1f - dockCollapseFraction)).coerceIn(0f, 1f)
+            if (overlayRoute == OverlayRoute.None && dockVisibility > 0.02f) {
+                val combinedOffsetY = (playerSheetState.progress * 150f + dockCollapseFraction * 120f).roundToInt()
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(bottom = 12.dp)
-                        .offset { IntOffset(0, (playerSheetState.progress * 140f).roundToInt()) }
-                        .alpha(dockAlpha)
+                        .offset { IntOffset(0, combinedOffsetY) }
+                        .alpha(dockVisibility)
                 ) {
                     FloatingGlassPillDock(
                         selectedTab = activeTab,
@@ -477,7 +641,7 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                 }
             }
 
-            // Draggable Expandable Player Sheet (MiniPlayer <-> Full NowPlaying + Drawer)
+            // Draggable Expandable Player Sheet
             val currentTrack = playbackState.currentTrack
             if (currentTrack != null) {
                 ExpandablePlayerSheet(
@@ -485,10 +649,9 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                     playbackState = playbackState,
                     lyricsState = lyricsState,
                     dspState = dspState,
+                    settings = settings,
                     downloadProgress = downloadProgress[currentTrack.id],
-                    showRomaji = settings.showRomanization,
-                    showTranslation = settings.showTranslation,
-                    autoplayEnabled = settings.autoplayEnabled,
+                    dockCollapseFraction = dockCollapseFraction,
                     drawerTab = playerDrawerTab,
                     onDrawerTabChange = { playerDrawerTab = it },
                     onTogglePlay = { viewModel.playbackController.togglePlayPause() },
@@ -503,6 +666,8 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                     onToggleAutoplay = { viewModel.setAutoplayEnabled(!settings.autoplayEnabled) },
                     onToggleRomaji = viewModel::toggleShowRomanization,
                     onToggleTranslation = viewModel::toggleShowTranslation,
+                    onToggleFloatingLyrics = { toggleFloatingLyrics(!settings.floatingLyricsEnabled) },
+                    onOpenShareLyrics = { lineIdx -> shareLyricsInitialLine = lineIdx },
                     onOpenEq = {
                         scope.launch { playerSheetState.collapse() }
                         overlayRoute = OverlayRoute.Eq
@@ -510,7 +675,12 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                     onSelectSleepTimer = viewModel::setSleepTimer,
                     onSetSpeedPitch = { s, p -> viewModel.playbackController.setSpeedAndPitch(s, p) },
                     onJumpToQueueIndex = { viewModel.playbackController.jumpToQueueIndex(it) },
-                    onRemoveFromQueue = viewModel::removeFromQueue
+                    onRemoveFromQueue = viewModel::removeFromQueue,
+                    onMoveQueueItem = viewModel::moveQueueItem,
+                    onToggleQueueLock = viewModel::toggleQueueLock,
+                    onRemovePlayedFromQueue = viewModel::removePlayedFromQueue,
+                    onClearUpcomingQueue = viewModel::clearUpcomingQueue,
+                    onSaveQueueAsPlaylist = viewModel::saveQueueAsPlaylist
                 )
             }
 
@@ -532,7 +702,7 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                     playlistContextId = targetMenu.playlistContextId,
                     onDismiss = { trackMenuTarget = null },
                     onPlayNext = { viewModel.playNext(targetMenu.track) },
-                    onAddToPlaylist = { trackForPlaylistPicker = targetMenu.track },
+                    onAddToPlaylist = { tracksForPlaylistPicker = listOf(targetMenu.track) },
                     onToggleFavorite = { viewModel.toggleFavorite(targetMenu.track) },
                     onToggleDownload = { viewModel.toggleDownload(targetMenu.track) },
                     onExportToMusic = { viewModel.exportTrackToPublicMusic(targetMenu.track) },
@@ -554,19 +724,41 @@ fun SonaraApp(viewModel: SonaraViewModel = hiltViewModel()) {
                 )
             }
 
-            // Add-to-Playlist BottomSheet
-            val pickerTrack = trackForPlaylistPicker
-            if (pickerTrack != null) {
+            // Add-to-Playlist BottomSheet (supports single or multi-select batch tracks)
+            if (tracksForPlaylistPicker.isNotEmpty()) {
+                val leadTrack = tracksForPlaylistPicker.first()
                 AddToPlaylistBottomSheet(
-                    track = pickerTrack,
+                    track = if (tracksForPlaylistPicker.size > 1) {
+                        leadTrack.copy(title = "${tracksForPlaylistPicker.size} lagu dipilih")
+                    } else leadTrack,
                     playlists = playlists,
-                    onDismiss = { trackForPlaylistPicker = null },
+                    onDismiss = { tracksForPlaylistPicker = emptyList() },
                     onSelectPlaylist = { pl ->
-                        viewModel.addTrackToPlaylist(pl.id, pickerTrack)
+                        if (tracksForPlaylistPicker.size == 1) {
+                            viewModel.addTrackToPlaylist(pl.id, tracksForPlaylistPicker.first())
+                        } else {
+                            viewModel.batchAddToPlaylist(pl.id, tracksForPlaylistPicker)
+                        }
                     },
                     onCreatePlaylist = { name ->
-                        viewModel.createPlaylist(name, pickerTrack)
+                        viewModel.createPlaylistWithTracks(name, tracksForPlaylistPicker)
                     }
+                )
+            }
+
+            // Lyrics Share Card Studio Sheet
+            val shareIdx = shareLyricsInitialLine
+            val doc = lyricsState.document
+            if (shareIdx != null && currentTrack != null && doc != null && doc.lines.isNotEmpty()) {
+                LyricsShareCardSheet(
+                    track = currentTrack,
+                    document = doc,
+                    initialLineIndex = shareIdx,
+                    palette = activePalette,
+                    showRomajiDefault = settings.showRomanization,
+                    showTranslationDefault = settings.showTranslation,
+                    onDismiss = { shareLyricsInitialLine = null },
+                    onFeedback = viewModel::emitToast
                 )
             }
         }

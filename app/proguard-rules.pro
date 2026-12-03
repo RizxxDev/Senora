@@ -33,9 +33,8 @@
 -keep,includedescriptorclasses class com.sonara.music.domain.model.**$$serializer { *; }
 -keep class com.sonara.music.data.local.backup.** { *; }
 -keep class com.sonara.music.data.local.db.** { *; }
--keep class com.sonara.music.data.local.SonaraSettings { *; }
--keep class com.sonara.music.data.local.AppThemeMode { *; }
--keep class com.sonara.music.data.local.AppFontStyle { *; }
+-keep class com.sonara.music.data.local.** { *; }
+-keep class com.sonara.music.alarm.** { *; }
 -keep class com.sonara.music.domain.model.** { *; }
 -keep class com.sonara.music.data.lyrics.LrcLibResponse { *; }
 

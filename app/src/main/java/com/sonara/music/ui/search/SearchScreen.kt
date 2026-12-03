@@ -1,6 +1,5 @@
 package com.sonara.music.ui.search
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +34,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -51,6 +52,7 @@ fun SearchScreen(
     localTracks: List<Track>,
     recentSearches: List<String>,
     activeTrackId: String?,
+    nestedScrollConnection: NestedScrollConnection,
     onQueryChange: (String) -> Unit,
     onSearchSubmit: (String?) -> Unit,
     onSelectSource: (SourceType?) -> Unit,
@@ -184,6 +186,7 @@ fun SearchScreen(
 
             state.results.isEmpty() -> {
                 LazyColumn(
+                    modifier = Modifier.nestedScroll(nestedScrollConnection),
                     contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 180.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -221,6 +224,7 @@ fun SearchScreen(
 
             else -> {
                 LazyColumn(
+                    modifier = Modifier.nestedScroll(nestedScrollConnection),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 180.dp)
                 ) {

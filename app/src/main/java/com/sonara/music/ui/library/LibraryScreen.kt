@@ -1,7 +1,7 @@
 package com.sonara.music.ui.library
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,14 +24,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
@@ -45,28 +51,36 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sonara.music.data.local.LibraryGridSize
 import com.sonara.music.domain.model.Playlist
 import com.sonara.music.domain.model.Track
+import com.sonara.music.ui.components.ContinuousSquircleShape
 import com.sonara.music.ui.components.EmptyStateCard
 import com.sonara.music.ui.components.MicroMetaChip
 import com.sonara.music.ui.components.SectionHeader
 import com.sonara.music.ui.components.TrackArtwork
 import com.sonara.music.ui.components.TrackGridCard
 import com.sonara.music.ui.components.TrackRowItem
+import com.sonara.music.ui.components.sonaraGlassSurface
 
 @Composable
 fun LibraryScreen(
@@ -74,6 +88,7 @@ fun LibraryScreen(
     selectedSourceFilter: LibrarySourceFilter,
     selectedSort: LibrarySortOption,
     viewMode: LibraryViewMode,
+    gridSize: LibraryGridSize,
     tracks: List<Track>,
     playlists: List<Playlist>,
     folderGroups: List<FolderGroup>,
@@ -84,10 +99,12 @@ fun LibraryScreen(
     cacheMb: Long,
     maxCacheMb: Int,
     minDurationSec: Int,
+    nestedScrollConnection: NestedScrollConnection,
     onSelectCategory: (LibraryCategory) -> Unit,
     onSelectSourceFilter: (LibrarySourceFilter) -> Unit,
     onSelectSort: (LibrarySortOption) -> Unit,
     onToggleViewMode: () -> Unit,
+    onToggleGridSize: () -> Unit,
     onScanLocal: () -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
@@ -99,12 +116,51 @@ fun LibraryScreen(
     onOpenImporter: () -> Unit,
     onOpenSettings: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
-    onOpenTrackMenu: (Track) -> Unit
+    onSwipePlayNext: (Track) -> Unit,
+    onOpenTrackMenu: (Track) -> Unit,
+    onBatchPlayNext: (List<Track>) -> Unit,
+    onBatchFavorite: (List<Track>) -> Unit,
+    onBatchDownload: (List<Track>) -> Unit,
+    onBatchAddToPlaylist: (List<Track>) -> Unit
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var sourceMenuOpen by remember { mutableStateOf(false) }
+    var showInlineSearch by remember { mutableStateOf(false) }
+    var libraryQuery by remember { mutableStateOf("") }
+    var selectionMode by remember { mutableStateOf(false) }
+    val selectedIds = remember { mutableStateListOf<String>() }
+
+    val filteredTracks = remember(tracks, libraryQuery) {
+        val q = libraryQuery.trim()
+        if (q.isBlank()) tracks
+        else tracks.filter {
+            it.title.contains(q, ignoreCase = true) ||
+                it.artist.contains(q, ignoreCase = true) ||
+                it.album.contains(q, ignoreCase = true)
+        }
+    }
+    val filteredPlaylists = remember(playlists, libraryQuery) {
+        val q = libraryQuery.trim()
+        if (q.isBlank()) playlists else playlists.filter { it.name.contains(q, ignoreCase = true) }
+    }
+    val filteredFolders = remember(folderGroups, libraryQuery) {
+        val q = libraryQuery.trim()
+        if (q.isBlank()) folderGroups else folderGroups.filter {
+            it.displayName.contains(q, ignoreCase = true) || it.folderPath.contains(q, ignoreCase = true)
+        }
+    }
+    val filteredArtists = remember(artistGroups, libraryQuery) {
+        val q = libraryQuery.trim()
+        if (q.isBlank()) artistGroups else artistGroups.filter { it.name.contains(q, ignoreCase = true) }
+    }
+    val filteredAlbums = remember(albumGroups, libraryQuery) {
+        val q = libraryQuery.trim()
+        if (q.isBlank()) albumGroups else albumGroups.filter {
+            it.name.contains(q, ignoreCase = true) || it.artist.contains(q, ignoreCase = true)
+        }
+    }
 
     val showTrackToolbar = selectedCategory in setOf(
         LibraryCategory.ALL,
@@ -112,91 +168,20 @@ fun LibraryScreen(
         LibraryCategory.FAVORITES,
         LibraryCategory.DOWNLOADED
     )
+    val selectedTracks = remember(selectedIds.toList(), filteredTracks) {
+        val idSet = selectedIds.toSet()
+        filteredTracks.filter { it.id in idSet }
+    }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 14.dp, bottom = 180.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Header
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Library", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LibraryActionPill(
-                        icon = if (isScanningLocal) null else Icons.Rounded.Sync,
-                        label = if (isScanningLocal) "Scan..." else "Scan",
-                        isLoading = isScanningLocal,
-                        onClick = { if (!isScanningLocal) onScanLocal() }
-                    )
-                    LibraryActionPill(
-                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        label = "Impor",
-                        onClick = onOpenImporter
-                    )
-                    LibraryActionPill(
-                        icon = Icons.Rounded.Add,
-                        label = "Baru",
-                        onClick = { showCreateDialog = true }
-                    )
-                }
-            }
-        }
-
-        // OuterTune + Metrolist 8 Category Chips
-        item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(LibraryCategory.entries) { category ->
-                    FilterChip(
-                        selected = selectedCategory == category,
-                        onClick = { onSelectCategory(category) },
-                        label = { Text(category.label) }
-                    )
-                }
-            }
-        }
-
-        // Compact Auto-Cache & Scanner Status Strip
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenSettings)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Auto-Cache $cacheMb / $maxCacheMb MB",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Filter lokal ≥ $minDurationSec dtk • Ketuk untuk Pengaturan & Backup",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                MicroMetaChip(text = "${tracks.size} item")
-            }
-        }
-
-        // Sub-Toolbar: Sort, Source Filter & List/Grid Toggle
-        if (showTrackToolbar || selectedCategory == LibraryCategory.PLAYLISTS || selectedCategory == LibraryCategory.ALBUMS) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(nestedScrollConnection),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 190.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Header
             item {
                 Row(
                     modifier = Modifier
@@ -205,269 +190,506 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (showTrackToolbar) {
-                            Box {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                        .clickable { sortMenuOpen = true }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(selectedSort.label, style = MaterialTheme.typography.labelMedium)
+                    Text("Pustaka", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LibraryActionPill(
+                            icon = Icons.Rounded.Search,
+                            label = null,
+                            active = showInlineSearch,
+                            onClick = {
+                                showInlineSearch = !showInlineSearch
+                                if (!showInlineSearch) libraryQuery = ""
+                            }
+                        )
+                        LibraryActionPill(
+                            icon = if (isScanningLocal) null else Icons.Rounded.Sync,
+                            label = if (isScanningLocal) "Scan..." else "Scan",
+                            isLoading = isScanningLocal,
+                            onClick = { if (!isScanningLocal) onScanLocal() }
+                        )
+                        LibraryActionPill(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            label = "Impor",
+                            onClick = onOpenImporter
+                        )
+                        LibraryActionPill(
+                            icon = Icons.Rounded.Add,
+                            label = "Baru",
+                            onClick = { showCreateDialog = true }
+                        )
+                    }
+                }
+            }
+
+            // Inline Library Search Bar
+            if (showInlineSearch) {
+                item {
+                    OutlinedTextField(
+                        value = libraryQuery,
+                        onValueChange = { libraryQuery = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        placeholder = { Text("Cari di Pustaka...") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (libraryQuery.isNotEmpty()) {
+                                IconButton(onClick = { libraryQuery = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Hapus")
                                 }
-                                DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                                    LibrarySortOption.entries.forEach { opt ->
-                                        DropdownMenuItem(
-                                            text = { Text(opt.label) },
-                                            onClick = {
-                                                onSelectSort(opt)
-                                                sortMenuOpen = false
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            unfocusedBorderColor = Color.Transparent
+                        )
+                    )
+                }
+            }
+
+            // Category Chips
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(LibraryCategory.entries) { category ->
+                        FilterChip(
+                            selected = selectedCategory == category,
+                            onClick = {
+                                onSelectCategory(category)
+                                selectionMode = false
+                                selectedIds.clear()
+                            },
+                            label = { Text(category.label) }
+                        )
+                    }
+                }
+            }
+
+            // Auto-Cache & Scanner Strip
+            item {
+                val stripShape = remember { ContinuousSquircleShape(16.dp) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .sonaraGlassSurface(shape = stripShape)
+                        .clickable(onClick = onOpenSettings)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto-Cache $cacheMb / $maxCacheMb MB",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Filter lokal ≥ $minDurationSec dtk • Ketuk untuk Pengaturan & Backup",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    MicroMetaChip(text = "${filteredTracks.size} lagu")
+                }
+            }
+
+            // Sub-Toolbar: Sort, Source Filter, Multi-Select, View Mode & Grid Size
+            if (showTrackToolbar || selectedCategory == LibraryCategory.PLAYLISTS || selectedCategory == LibraryCategory.ALBUMS) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (showTrackToolbar) {
+                                item {
+                                    Box {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                                .clickable { sortMenuOpen = true }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(selectedSort.label, style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                                            LibrarySortOption.entries.forEach { opt ->
+                                                DropdownMenuItem(
+                                                    text = { Text(opt.label) },
+                                                    onClick = {
+                                                        onSelectSort(opt)
+                                                        sortMenuOpen = false
+                                                    }
+                                                )
                                             }
-                                        )
+                                        }
                                     }
+                                }
+                            }
+
+                            if (selectedCategory == LibraryCategory.ALL || selectedCategory == LibraryCategory.SONGS) {
+                                item {
+                                    Box {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                                .clickable { sourceMenuOpen = true }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("Sumber: ${selectedSourceFilter.label}", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        DropdownMenu(expanded = sourceMenuOpen, onDismissRequest = { sourceMenuOpen = false }) {
+                                            LibrarySourceFilter.entries.forEach { src ->
+                                                DropdownMenuItem(
+                                                    text = { Text(src.label) },
+                                                    onClick = {
+                                                        onSelectSourceFilter(src)
+                                                        sourceMenuOpen = false
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (showTrackToolbar && filteredTracks.isNotEmpty()) {
+                                item {
+                                    LibraryActionPill(
+                                        icon = Icons.Rounded.CheckBox,
+                                        label = if (selectionMode) "Batal" else "Pilih",
+                                        active = selectionMode,
+                                        onClick = {
+                                            selectionMode = !selectionMode
+                                            if (!selectionMode) selectedIds.clear()
+                                        }
+                                    )
                                 }
                             }
                         }
 
-                        if (selectedCategory == LibraryCategory.ALL || selectedCategory == LibraryCategory.SONGS) {
-                            Box {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                        .clickable { sourceMenuOpen = true }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (viewMode == LibraryViewMode.GRID) {
+                                TextButton(
+                                    onClick = onToggleGridSize,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
-                                    Text("Sumber: ${selectedSourceFilter.label}", style = MaterialTheme.typography.labelMedium)
+                                    Text("${gridSize.columns}×", style = MaterialTheme.typography.labelMedium)
                                 }
-                                DropdownMenu(expanded = sourceMenuOpen, onDismissRequest = { sourceMenuOpen = false }) {
-                                    LibrarySourceFilter.entries.forEach { src ->
-                                        DropdownMenuItem(
-                                            text = { Text(src.label) },
-                                            onClick = {
-                                                onSelectSourceFilter(src)
-                                                sourceMenuOpen = false
-                                            }
-                                        )
+                            }
+                            IconButton(onClick = onToggleViewMode, modifier = Modifier.size(34.dp)) {
+                                Icon(
+                                    imageVector = if (viewMode == LibraryViewMode.LIST) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
+                                    contentDescription = "Ubah Tampilan"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val cols = gridSize.columns
+
+            when (selectedCategory) {
+                LibraryCategory.PLAYLISTS -> {
+                    if (filteredPlaylists.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                title = "Belum ada playlist",
+                                subtitle = "Buat playlist campuran lokal & streaming atau impor dari Spotify/YouTube/M3U.",
+                                actionLabel = "Buat Playlist",
+                                onAction = { showCreateDialog = true },
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                    } else if (viewMode == LibraryViewMode.GRID) {
+                        val rows = filteredPlaylists.chunked(cols)
+                        items(rows) { groupRow ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                groupRow.forEach { pl ->
+                                    PlaylistGridCard(
+                                        playlist = pl,
+                                        onClick = { onOpenPlaylist(pl) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                repeat(cols - groupRow.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    } else {
+                        items(filteredPlaylists, key = { "pl_${it.id}" }) { pl ->
+                            PlaylistListRow(
+                                playlist = pl,
+                                onClick = { onOpenPlaylist(pl) },
+                                onTogglePin = { onTogglePinPlaylist(pl) },
+                                onDelete = { onDeletePlaylist(pl.id) }
+                            )
+                        }
+                    }
+                }
+
+                LibraryCategory.FOLDERS -> {
+                    if (filteredFolders.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                title = "Belum ada folder lokal",
+                                subtitle = "Scan penyimpanan audio lokal untuk mengelompokkan lagu FLAC/MP3 berdasarkan folder.",
+                                actionLabel = "Scan Musik Lokal",
+                                onAction = onScanLocal,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                    } else {
+                        items(filteredFolders, key = { "folder_${it.folderPath}" }) { group ->
+                            FolderGroupRow(group = group, onClick = { onOpenFolder(group) })
+                        }
+                    }
+                }
+
+                LibraryCategory.ARTISTS -> {
+                    if (filteredArtists.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                title = "Belum ada artis",
+                                subtitle = "Scan musik lokal atau putar lagu untuk mulai menyusun daftar artis.",
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                    } else {
+                        items(filteredArtists, key = { "artist_${it.name}" }) { artist ->
+                            ArtistGroupRow(artist = artist, onClick = { onOpenArtist(artist) })
+                        }
+                    }
+                }
+
+                LibraryCategory.ALBUMS -> {
+                    if (filteredAlbums.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                title = "Belum ada album",
+                                subtitle = "Lagu lokal dengan tag album akan dikelompokkan otomatis di sini.",
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                    } else if (viewMode == LibraryViewMode.GRID) {
+                        val rows = filteredAlbums.chunked(cols)
+                        items(rows) { groupRow ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                groupRow.forEach { album ->
+                                    AlbumGridCard(
+                                        album = album,
+                                        onClick = { onOpenAlbum(album) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                repeat(cols - groupRow.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    } else {
+                        items(filteredAlbums, key = { "album_${it.name}_${it.artist}" }) { album ->
+                            AlbumListRow(album = album, onClick = { onOpenAlbum(album) })
+                        }
+                    }
+                }
+
+                LibraryCategory.ALL,
+                LibraryCategory.SONGS,
+                LibraryCategory.FAVORITES,
+                LibraryCategory.DOWNLOADED -> {
+                    if (selectedCategory == LibraryCategory.ALL && filteredPlaylists.isNotEmpty()) {
+                        item {
+                            SectionHeader(
+                                title = "Playlist (${filteredPlaylists.size})",
+                                actionLabel = "Lihat Semua",
+                                onActionClick = { onSelectCategory(LibraryCategory.PLAYLISTS) },
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                        item {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(filteredPlaylists.take(8), key = { "quick_pl_${it.id}" }) { pl ->
+                                    Column(
+                                        modifier = Modifier
+                                            .width(122.dp)
+                                            .sonaraGlassSurface(shape = ContinuousSquircleShape(16.dp))
+                                            .clickable { onOpenPlaylist(pl) }
+                                            .padding(8.dp)
+                                    ) {
+                                        TrackArtwork(artworkUri = pl.coverUri, title = pl.name, size = 106.dp, cornerRadius = 11.dp)
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(pl.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${pl.trackCount} lagu", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
                         }
                     }
 
-                    IconButton(onClick = onToggleViewMode, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            imageVector = if (viewMode == LibraryViewMode.LIST) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
-                            contentDescription = "Ubah Tampilan"
+                    item {
+                        SectionHeader(
+                            title = "${selectedCategory.label} (${filteredTracks.size})",
+                            modifier = Modifier.padding(horizontal = 16.dp)
                         )
+                    }
+
+                    if (filteredTracks.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                title = "Belum ada lagu di kategori ini",
+                                subtitle = "Ketuk Scan untuk memindai MP3/FLAC di HP, atau cari lagu di tab Cari.",
+                                actionLabel = "Scan Musik Lokal",
+                                onAction = onScanLocal,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                    } else if (viewMode == LibraryViewMode.GRID) {
+                        val rows = filteredTracks.chunked(cols)
+                        items(rows) { groupRow ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                groupRow.forEach { track ->
+                                    val selected = track.id in selectedIds
+                                    TrackGridCard(
+                                        track = track,
+                                        isActive = track.id == activeTrackId,
+                                        isSelectionMode = selectionMode,
+                                        isSelected = selected,
+                                        onClick = {
+                                            if (selectionMode) {
+                                                if (selected) selectedIds.remove(track.id) else selectedIds.add(track.id)
+                                            } else {
+                                                onPlayTrack(track, filteredTracks)
+                                            }
+                                        },
+                                        onMoreClick = {
+                                            if (!selectionMode) {
+                                                selectionMode = true
+                                                selectedIds.add(track.id)
+                                            } else {
+                                                onOpenTrackMenu(track)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                repeat(cols - groupRow.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    } else {
+                        items(filteredTracks, key = { it.id }) { track ->
+                            val selected = track.id in selectedIds
+                            TrackRowItem(
+                                track = track,
+                                isActive = track.id == activeTrackId,
+                                isSelectionMode = selectionMode,
+                                isSelected = selected,
+                                onSwipePlayNext = { onSwipePlayNext(track) },
+                                onClick = {
+                                    if (selectionMode) {
+                                        if (selected) selectedIds.remove(track.id) else selectedIds.add(track.id)
+                                    } else {
+                                        onPlayTrack(track, filteredTracks)
+                                    }
+                                },
+                                onMoreClick = { onOpenTrackMenu(track) },
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Dynamic Body per Category
-        when (selectedCategory) {
-            LibraryCategory.PLAYLISTS -> {
-                if (playlists.isEmpty()) {
-                    item {
-                        EmptyStateCard(
-                            title = "Belum ada playlist",
-                            subtitle = "Buat playlist campuran lokal & streaming atau impor dari Spotify/YouTube/M3U.",
-                            actionLabel = "Buat Playlist",
-                            onAction = { showCreateDialog = true },
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
+        // Sticky Multi-Select Batch Action Bar
+        AnimatedVisibility(
+            visible = selectionMode && selectedTracks.isNotEmpty(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .sonaraGlassSurface(shape = ContinuousSquircleShape(20.dp), borderAlpha = 0.25f)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${selectedTracks.size} dipilih",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(onClick = {
+                        onBatchPlayNext(selectedTracks)
+                        selectionMode = false
+                        selectedIds.clear()
+                    }) {
+                        Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, contentDescription = "Putar Berikutnya")
                     }
-                } else if (viewMode == LibraryViewMode.GRID) {
-                    val rows = playlists.chunked(2)
-                    items(rows) { pair ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            pair.forEach { pl ->
-                                PlaylistGridCard(
-                                    playlist = pl,
-                                    onClick = { onOpenPlaylist(pl) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
+                    IconButton(onClick = {
+                        onBatchAddToPlaylist(selectedTracks)
+                        selectionMode = false
+                        selectedIds.clear()
+                    }) {
+                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = "Ke Playlist")
                     }
-                } else {
-                    items(playlists, key = { "pl_${it.id}" }) { pl ->
-                        PlaylistListRow(
-                            playlist = pl,
-                            onClick = { onOpenPlaylist(pl) },
-                            onTogglePin = { onTogglePinPlaylist(pl) },
-                            onDelete = { onDeletePlaylist(pl.id) }
-                        )
+                    IconButton(onClick = {
+                        onBatchFavorite(selectedTracks)
+                        selectionMode = false
+                        selectedIds.clear()
+                    }) {
+                        Icon(Icons.Rounded.Favorite, contentDescription = "Sukai")
                     }
-                }
-            }
-
-            LibraryCategory.FOLDERS -> {
-                if (folderGroups.isEmpty()) {
-                    item {
-                        EmptyStateCard(
-                            title = "Belum ada folder lokal",
-                            subtitle = "Scan penyimpanan audio lokal untuk mengelompokkan lagu FLAC/MP3 berdasarkan folder.",
-                            actionLabel = "Scan Musik Lokal",
-                            onAction = onScanLocal,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
+                    IconButton(onClick = {
+                        onBatchDownload(selectedTracks)
+                        selectionMode = false
+                        selectedIds.clear()
+                    }) {
+                        Icon(Icons.Rounded.Download, contentDescription = "Unduh")
                     }
-                } else {
-                    items(folderGroups, key = { "folder_${it.folderPath}" }) { group ->
-                        FolderGroupRow(group = group, onClick = { onOpenFolder(group) })
-                    }
-                }
-            }
-
-            LibraryCategory.ARTISTS -> {
-                if (artistGroups.isEmpty()) {
-                    item {
-                        EmptyStateCard(
-                            title = "Belum ada artis",
-                            subtitle = "Scan musik lokal atau putar lagu untuk mulai menyusun daftar artis.",
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-                } else {
-                    items(artistGroups, key = { "artist_${it.name}" }) { artist ->
-                        ArtistGroupRow(artist = artist, onClick = { onOpenArtist(artist) })
-                    }
-                }
-            }
-
-            LibraryCategory.ALBUMS -> {
-                if (albumGroups.isEmpty()) {
-                    item {
-                        EmptyStateCard(
-                            title = "Belum ada album",
-                            subtitle = "Lagu lokal dengan tag album akan dikelompokkan otomatis di sini.",
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-                } else if (viewMode == LibraryViewMode.GRID) {
-                    val rows = albumGroups.chunked(2)
-                    items(rows) { pair ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            pair.forEach { album ->
-                                AlbumGridCard(
-                                    album = album,
-                                    onClick = { onOpenAlbum(album) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                } else {
-                    items(albumGroups, key = { "album_${it.name}_${it.artist}" }) { album ->
-                        AlbumListRow(album = album, onClick = { onOpenAlbum(album) })
-                    }
-                }
-            }
-
-            LibraryCategory.ALL,
-            LibraryCategory.SONGS,
-            LibraryCategory.FAVORITES,
-            LibraryCategory.DOWNLOADED -> {
-                if (selectedCategory == LibraryCategory.ALL && playlists.isNotEmpty()) {
-                    item {
-                        SectionHeader(
-                            title = "Playlist (${playlists.size})",
-                            actionLabel = "Lihat Semua",
-                            onActionClick = { onSelectCategory(LibraryCategory.PLAYLISTS) },
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-                    item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(playlists.take(8), key = { "quick_pl_${it.id}" }) { pl ->
-                                Column(
-                                    modifier = Modifier
-                                        .width(122.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                        .clickable { onOpenPlaylist(pl) }
-                                        .padding(8.dp)
-                                ) {
-                                    TrackArtwork(artworkUri = pl.coverUri, title = pl.name, size = 106.dp, cornerRadius = 11.dp)
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(pl.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${pl.trackCount} lagu", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                item {
-                    SectionHeader(
-                        title = "${selectedCategory.label} (${tracks.size})",
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-
-                if (tracks.isEmpty()) {
-                    item {
-                        EmptyStateCard(
-                            title = "Belum ada lagu di kategori ini",
-                            subtitle = "Ketuk Scan untuk memindai MP3/FLAC di HP, atau cari lagu di tab Search.",
-                            actionLabel = "Scan Musik Lokal",
-                            onAction = onScanLocal,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-                } else if (viewMode == LibraryViewMode.GRID) {
-                    val rows = tracks.chunked(2)
-                    items(rows) { pair ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            pair.forEach { track ->
-                                TrackGridCard(
-                                    track = track,
-                                    isActive = track.id == activeTrackId,
-                                    onClick = { onPlayTrack(track, tracks) },
-                                    onMoreClick = { onOpenTrackMenu(track) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                } else {
-                    items(tracks, key = { it.id }) { track ->
-                        TrackRowItem(
-                            track = track,
-                            isActive = track.id == activeTrackId,
-                            onClick = { onPlayTrack(track, tracks) },
-                            onMoreClick = { onOpenTrackMenu(track) },
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
+                    IconButton(onClick = {
+                        selectionMode = false
+                        selectedIds.clear()
+                    }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Tutup")
                     }
                 }
             }
@@ -505,25 +727,30 @@ fun LibraryScreen(
 @Composable
 private fun LibraryActionPill(
     icon: androidx.compose.ui.graphics.vector.ImageVector?,
-    label: String,
+    label: String?,
     isLoading: Boolean = false,
+    active: Boolean = false,
     onClick: () -> Unit
 ) {
+    val bg = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    val fg = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = if (label == null) 9.dp else 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         if (isLoading) {
             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
         } else if (icon != null) {
-            Icon(icon, contentDescription = label, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = label, tint = fg, modifier = Modifier.size(16.dp))
         }
-        Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        if (!label.isNullOrBlank()) {
+            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = fg)
+        }
     }
 }
 
@@ -538,8 +765,7 @@ private fun PlaylistListRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .sonaraGlassSurface(shape = ContinuousSquircleShape(16.dp))
             .clickable(onClick = onClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -571,9 +797,7 @@ private fun PlaylistGridCard(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+            .sonaraGlassSurface(shape = ContinuousSquircleShape(18.dp))
             .clickable(onClick = onClick)
             .padding(10.dp)
     ) {
@@ -598,8 +822,7 @@ private fun FolderGroupRow(group: FolderGroup, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .sonaraGlassSurface(shape = ContinuousSquircleShape(16.dp))
             .clickable(onClick = onClick)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -607,7 +830,7 @@ private fun FolderGroupRow(group: FolderGroup, onClick: () -> Unit) {
         Box(
             modifier = Modifier
                 .size(48.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(ContinuousSquircleShape(12.dp))
                 .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)),
             contentAlignment = Alignment.Center
         ) {
@@ -637,8 +860,7 @@ private fun ArtistGroupRow(artist: ArtistGroup, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .sonaraGlassSurface(shape = ContinuousSquircleShape(16.dp))
             .clickable(onClick = onClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -664,8 +886,7 @@ private fun AlbumListRow(album: AlbumGroup, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .sonaraGlassSurface(shape = ContinuousSquircleShape(16.dp))
             .clickable(onClick = onClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -687,9 +908,7 @@ private fun AlbumGridCard(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+            .sonaraGlassSurface(shape = ContinuousSquircleShape(18.dp))
             .clickable(onClick = onClick)
             .padding(10.dp)
     ) {
@@ -708,9 +927,6 @@ private fun AlbumGridCard(
     }
 }
 
-/**
- * Unified Metrolist/OuterTune hero detail screen serving Playlist, Folder, Artist, and Album views.
- */
 @Composable
 fun CollectionDetailScreen(
     title: String,
@@ -722,6 +938,7 @@ fun CollectionDetailScreen(
     onBack: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onPlayShuffled: (List<Track>) -> Unit,
+    onSwipePlayNext: (Track) -> Unit,
     onOpenTrackMenu: (Track, String?) -> Unit
 ) {
     val totalMinutes = remember(tracks) {
@@ -818,7 +1035,7 @@ fun CollectionDetailScreen(
             item {
                 EmptyStateCard(
                     title = "Koleksi masih kosong",
-                    subtitle = "Tambahkan lagu dari tab Search atau Library.",
+                    subtitle = "Tambahkan lagu dari tab Cari atau Pustaka.",
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
@@ -827,6 +1044,7 @@ fun CollectionDetailScreen(
                 TrackRowItem(
                     track = track,
                     isActive = track.id == activeTrackId,
+                    onSwipePlayNext = { onSwipePlayNext(track) },
                     onClick = { onPlayTrack(track, tracks) },
                     onMoreClick = { onOpenTrackMenu(track, playlistId) },
                     modifier = Modifier.padding(horizontal = 8.dp)

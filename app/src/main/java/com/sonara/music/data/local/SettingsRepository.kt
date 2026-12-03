@@ -5,7 +5,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -27,20 +29,80 @@ enum class AppThemeMode(val label: String) {
     AMOLED("AMOLED Black"),
     SOFT_DARK("Soft Dark"),
     MATERIAL_YOU("Material You"),
-    LIGHT("Light Clean")
+    LIGHT("Light Clean"),
+    SYSTEM("Ikuti Sistem")
 }
 
 @Serializable
 enum class AppFontStyle(val label: String) {
-    SANS("Modern Sans"),
-    SERIF("Editorial Serif"),
-    MONO("Hi-Fi Mono")
+    SANS("Plus Jakarta Sans"),
+    DM_SANS("DM Sans"),
+    SERIF("Playfair Display"),
+    MONO("JetBrains Mono"),
+    SYSTEM("Sistem")
+}
+
+@Serializable
+enum class SurfaceStyle(val label: String) {
+    GLASS("Kaca (Liquid Glass)"),
+    FLAT("Datar")
+}
+
+@Serializable
+enum class ColorSource(val label: String) {
+    COVER("Dinamis Sampul"),
+    CUSTOM("Kustom"),
+    NEUTRAL("Netral")
+}
+
+@Serializable
+enum class PlayerBackgroundStyle(val label: String) {
+    DYNAMIC_MESH("Dynamic Mesh"),
+    FULL_COVER("Sampul Penuh"),
+    BLURRED_COVER("Buram Sampul"),
+    GRADIENT("Gradien"),
+    AMOLED_SOLID("Hitam Pekat")
+}
+
+@Serializable
+enum class PlayerSliderStyle(val label: String) {
+    SQUIGGLY("Berkelok"),
+    WAVY("Bergelombang"),
+    IOS_PILL("iOS Pill"),
+    SLIM("Ramping"),
+    DEFAULT("Bawaan")
+}
+
+@Serializable
+enum class LyricsAlignment(val label: String) {
+    LEFT("Kiri"),
+    CENTER("Tengah"),
+    RIGHT("Kanan")
+}
+
+@Serializable
+enum class LibraryGridSize(val label: String, val columns: Int) {
+    LARGE("Besar (2)", 2),
+    SMALL("Kecil (3)", 3)
 }
 
 @Serializable
 data class SonaraSettings(
     val themeMode: AppThemeMode = AppThemeMode.AMOLED,
     val fontStyle: AppFontStyle = AppFontStyle.SANS,
+    val surfaceStyle: SurfaceStyle = SurfaceStyle.GLASS,
+    val colorSource: ColorSource = ColorSource.COVER,
+    val customAccentArgb: Long = 0xFFE879F9L,
+    val playerBackgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.DYNAMIC_MESH,
+    val sliderStyle: PlayerSliderStyle = PlayerSliderStyle.SQUIGGLY,
+    val lyricsBlurInactive: Boolean = true,
+    val lyricsIntervalDots: Boolean = true,
+    val lyricsAlignment: LyricsAlignment = LyricsAlignment.LEFT,
+    val lyricsTextScale: Float = 1.0f,
+    val collapseDockOnScroll: Boolean = true,
+    val libraryGridSize: LibraryGridSize = LibraryGridSize.LARGE,
+    val floatingLyricsEnabled: Boolean = false,
+    val alarmsJson: String = "[]",
     val audioQuality: AudioQuality = AudioQuality.HIGH,
     val autoCacheMaxMb: Int = 2048,
     val localMinDurationSec: Int = 30,
@@ -68,6 +130,19 @@ class SettingsRepository @Inject constructor(
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val FONT_STYLE = stringPreferencesKey("font_style")
+        val SURFACE_STYLE = stringPreferencesKey("surface_style")
+        val COLOR_SOURCE = stringPreferencesKey("color_source")
+        val CUSTOM_ACCENT_ARGB = longPreferencesKey("custom_accent_argb")
+        val PLAYER_BG_STYLE = stringPreferencesKey("player_bg_style")
+        val SLIDER_STYLE = stringPreferencesKey("slider_style")
+        val LYRICS_BLUR_INACTIVE = booleanPreferencesKey("lyrics_blur_inactive")
+        val LYRICS_INTERVAL_DOTS = booleanPreferencesKey("lyrics_interval_dots")
+        val LYRICS_ALIGNMENT = stringPreferencesKey("lyrics_alignment")
+        val LYRICS_TEXT_SCALE = floatPreferencesKey("lyrics_text_scale")
+        val COLLAPSE_DOCK_ON_SCROLL = booleanPreferencesKey("collapse_dock_on_scroll")
+        val LIBRARY_GRID_SIZE = stringPreferencesKey("library_grid_size")
+        val FLOATING_LYRICS_ENABLED = booleanPreferencesKey("floating_lyrics_enabled")
+        val ALARMS_JSON = stringPreferencesKey("alarms_json")
         val AUDIO_QUALITY = stringPreferencesKey("audio_quality")
         val AUTO_CACHE_MAX_MB = intPreferencesKey("auto_cache_max_mb")
         val LOCAL_MIN_DURATION_SEC = intPreferencesKey("local_min_duration_sec")
@@ -89,6 +164,31 @@ class SettingsRepository @Inject constructor(
             fontStyle = prefs[Keys.FONT_STYLE]
                 ?.let { runCatching { AppFontStyle.valueOf(it) }.getOrNull() }
                 ?: AppFontStyle.SANS,
+            surfaceStyle = prefs[Keys.SURFACE_STYLE]
+                ?.let { runCatching { SurfaceStyle.valueOf(it) }.getOrNull() }
+                ?: SurfaceStyle.GLASS,
+            colorSource = prefs[Keys.COLOR_SOURCE]
+                ?.let { runCatching { ColorSource.valueOf(it) }.getOrNull() }
+                ?: ColorSource.COVER,
+            customAccentArgb = prefs[Keys.CUSTOM_ACCENT_ARGB] ?: 0xFFE879F9L,
+            playerBackgroundStyle = prefs[Keys.PLAYER_BG_STYLE]
+                ?.let { runCatching { PlayerBackgroundStyle.valueOf(it) }.getOrNull() }
+                ?: PlayerBackgroundStyle.DYNAMIC_MESH,
+            sliderStyle = prefs[Keys.SLIDER_STYLE]
+                ?.let { runCatching { PlayerSliderStyle.valueOf(it) }.getOrNull() }
+                ?: PlayerSliderStyle.SQUIGGLY,
+            lyricsBlurInactive = prefs[Keys.LYRICS_BLUR_INACTIVE] ?: true,
+            lyricsIntervalDots = prefs[Keys.LYRICS_INTERVAL_DOTS] ?: true,
+            lyricsAlignment = prefs[Keys.LYRICS_ALIGNMENT]
+                ?.let { runCatching { LyricsAlignment.valueOf(it) }.getOrNull() }
+                ?: LyricsAlignment.LEFT,
+            lyricsTextScale = (prefs[Keys.LYRICS_TEXT_SCALE] ?: 1.0f).coerceIn(0.8f, 1.35f),
+            collapseDockOnScroll = prefs[Keys.COLLAPSE_DOCK_ON_SCROLL] ?: true,
+            libraryGridSize = prefs[Keys.LIBRARY_GRID_SIZE]
+                ?.let { runCatching { LibraryGridSize.valueOf(it) }.getOrNull() }
+                ?: LibraryGridSize.LARGE,
+            floatingLyricsEnabled = prefs[Keys.FLOATING_LYRICS_ENABLED] ?: false,
+            alarmsJson = prefs[Keys.ALARMS_JSON] ?: "[]",
             audioQuality = prefs[Keys.AUDIO_QUALITY]
                 ?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() }
                 ?: AudioQuality.HIGH,
@@ -116,6 +216,58 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setFontStyle(style: AppFontStyle) {
         context.sonaraDataStore.edit { it[Keys.FONT_STYLE] = style.name }
+    }
+
+    suspend fun setSurfaceStyle(style: SurfaceStyle) {
+        context.sonaraDataStore.edit { it[Keys.SURFACE_STYLE] = style.name }
+    }
+
+    suspend fun setColorSource(source: ColorSource) {
+        context.sonaraDataStore.edit { it[Keys.COLOR_SOURCE] = source.name }
+    }
+
+    suspend fun setCustomAccentArgb(argb: Long) {
+        context.sonaraDataStore.edit { it[Keys.CUSTOM_ACCENT_ARGB] = argb }
+    }
+
+    suspend fun setPlayerBackgroundStyle(style: PlayerBackgroundStyle) {
+        context.sonaraDataStore.edit { it[Keys.PLAYER_BG_STYLE] = style.name }
+    }
+
+    suspend fun setSliderStyle(style: PlayerSliderStyle) {
+        context.sonaraDataStore.edit { it[Keys.SLIDER_STYLE] = style.name }
+    }
+
+    suspend fun setLyricsBlurInactive(enabled: Boolean) {
+        context.sonaraDataStore.edit { it[Keys.LYRICS_BLUR_INACTIVE] = enabled }
+    }
+
+    suspend fun setLyricsIntervalDots(enabled: Boolean) {
+        context.sonaraDataStore.edit { it[Keys.LYRICS_INTERVAL_DOTS] = enabled }
+    }
+
+    suspend fun setLyricsAlignment(alignment: LyricsAlignment) {
+        context.sonaraDataStore.edit { it[Keys.LYRICS_ALIGNMENT] = alignment.name }
+    }
+
+    suspend fun setLyricsTextScale(scale: Float) {
+        context.sonaraDataStore.edit { it[Keys.LYRICS_TEXT_SCALE] = scale.coerceIn(0.8f, 1.35f) }
+    }
+
+    suspend fun setCollapseDockOnScroll(enabled: Boolean) {
+        context.sonaraDataStore.edit { it[Keys.COLLAPSE_DOCK_ON_SCROLL] = enabled }
+    }
+
+    suspend fun setLibraryGridSize(size: LibraryGridSize) {
+        context.sonaraDataStore.edit { it[Keys.LIBRARY_GRID_SIZE] = size.name }
+    }
+
+    suspend fun setFloatingLyricsEnabled(enabled: Boolean) {
+        context.sonaraDataStore.edit { it[Keys.FLOATING_LYRICS_ENABLED] = enabled }
+    }
+
+    suspend fun setAlarmsJson(jsonStr: String) {
+        context.sonaraDataStore.edit { it[Keys.ALARMS_JSON] = jsonStr }
     }
 
     suspend fun setAudioQuality(quality: AudioQuality) {
@@ -175,6 +327,19 @@ class SettingsRepository @Inject constructor(
         context.sonaraDataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = settings.themeMode.name
             prefs[Keys.FONT_STYLE] = settings.fontStyle.name
+            prefs[Keys.SURFACE_STYLE] = settings.surfaceStyle.name
+            prefs[Keys.COLOR_SOURCE] = settings.colorSource.name
+            prefs[Keys.CUSTOM_ACCENT_ARGB] = settings.customAccentArgb
+            prefs[Keys.PLAYER_BG_STYLE] = settings.playerBackgroundStyle.name
+            prefs[Keys.SLIDER_STYLE] = settings.sliderStyle.name
+            prefs[Keys.LYRICS_BLUR_INACTIVE] = settings.lyricsBlurInactive
+            prefs[Keys.LYRICS_INTERVAL_DOTS] = settings.lyricsIntervalDots
+            prefs[Keys.LYRICS_ALIGNMENT] = settings.lyricsAlignment.name
+            prefs[Keys.LYRICS_TEXT_SCALE] = settings.lyricsTextScale
+            prefs[Keys.COLLAPSE_DOCK_ON_SCROLL] = settings.collapseDockOnScroll
+            prefs[Keys.LIBRARY_GRID_SIZE] = settings.libraryGridSize.name
+            prefs[Keys.FLOATING_LYRICS_ENABLED] = settings.floatingLyricsEnabled
+            prefs[Keys.ALARMS_JSON] = settings.alarmsJson
             prefs[Keys.AUDIO_QUALITY] = settings.audioQuality.name
             prefs[Keys.AUTO_CACHE_MAX_MB] = settings.autoCacheMaxMb
             prefs[Keys.LOCAL_MIN_DURATION_SEC] = settings.localMinDurationSec

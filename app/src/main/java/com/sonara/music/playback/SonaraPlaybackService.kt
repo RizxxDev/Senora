@@ -6,6 +6,8 @@ import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -24,6 +26,7 @@ import com.sonara.music.data.local.SettingsRepository
 import com.sonara.music.data.local.db.TrackDao
 import com.sonara.music.data.provider.ProviderRegistry
 import com.sonara.music.domain.model.SourceType
+import com.sonara.music.widget.SonaraWidgetProvider
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -127,6 +130,15 @@ class SonaraPlaybackService : MediaSessionService() {
                 if (isPlaying && exoPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
                     dspController.attachToAudioSession(exoPlayer.audioSessionId)
                 }
+                syncWidget(exoPlayer)
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                syncWidget(exoPlayer)
+            }
+
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                syncWidget(exoPlayer)
             }
         })
 
@@ -183,6 +195,40 @@ class SonaraPlaybackService : MediaSessionService() {
             builder.setHttpRequestHeaders(resolved.second)
         }
         return builder.build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            SonaraWidgetProvider.ACTION_PLAY_PAUSE -> {
+                player?.let { p ->
+                    if (p.isPlaying) p.pause() else p.play()
+                    syncWidget(p)
+                }
+            }
+            SonaraWidgetProvider.ACTION_NEXT -> {
+                player?.let { p ->
+                    if (p.hasNextMediaItem()) p.seekToNextMediaItem()
+                }
+            }
+            SonaraWidgetProvider.ACTION_PREV -> {
+                player?.let { p ->
+                    if (p.currentPosition > 3500L) p.seekTo(0L)
+                    else if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem()
+                }
+            }
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun syncWidget(exoPlayer: ExoPlayer) {
+        val meta = exoPlayer.currentMediaItem?.mediaMetadata
+        SonaraWidgetProvider.updateAllWidgets(
+            context = this,
+            title = meta?.title?.toString(),
+            artist = meta?.artist?.toString(),
+            artworkUri = meta?.artworkUri?.toString(),
+            isPlaying = exoPlayer.isPlaying
+        )
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =

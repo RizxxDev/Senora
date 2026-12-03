@@ -18,6 +18,7 @@ import com.sonara.music.domain.model.TopTrackStat
 import com.sonara.music.domain.model.Track
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 import javax.inject.Inject
@@ -47,6 +48,8 @@ class LibraryRepository @Inject constructor(
 
     val recentlyPlayed: Flow<List<Track>> =
         historyDao.observeRecentlyPlayed(limit = 16).map { list -> list.map { it.toDomain() } }
+
+    val playTimestamps: Flow<List<Long>> = historyDao.observeAllPlayTimestamps()
 
     val listeningStats: Flow<ListeningStats> = combine(
         historyDao.observeTotalListenedMs(),
@@ -78,6 +81,9 @@ class LibraryRepository @Inject constructor(
 
     fun observePlaylistTracks(playlistId: String): Flow<List<Track>> =
         playlistDao.observeTracksInPlaylist(playlistId).map { list -> list.map { it.toDomain() } }
+
+    suspend fun getPlaylistTracksSnapshot(playlistId: String): List<Track> =
+        observePlaylistTracks(playlistId).first()
 
     suspend fun syncLocalLibrary(): Int {
         val scanConfig = settingsRepository.getSnapshot().toLocalScanConfig()

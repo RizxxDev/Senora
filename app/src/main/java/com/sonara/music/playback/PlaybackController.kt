@@ -54,6 +54,7 @@ data class PlaybackUiState(
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val queueLocked: Boolean = false,
     val playbackSpeed: Float = 1.0f,
     val playbackPitch: Float = 1.0f,
     val sleepTimerMode: SleepTimerMode = SleepTimerMode.OFF,
@@ -425,6 +426,7 @@ class PlaybackController @Inject constructor(
     }
 
     fun removeFromQueue(index: Int) {
+        if (_uiState.value.queueLocked) return
         val player = controller ?: return
         val currentQueue = _uiState.value.queue
         if (index !in currentQueue.indices || currentQueue.size <= 1) return
@@ -439,6 +441,78 @@ class PlaybackController @Inject constructor(
                 queue = updatedQueue,
                 currentIndex = newIndex,
                 currentTrack = updatedQueue.getOrNull(newIndex)
+            )
+        }
+    }
+
+    fun toggleQueueLock() {
+        _uiState.update { it.copy(queueLocked = !it.queueLocked) }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        if (_uiState.value.queueLocked) return
+        val player = controller ?: return
+        val currentQueue = _uiState.value.queue
+        if (fromIndex !in currentQueue.indices || toIndex !in currentQueue.indices || fromIndex == toIndex) return
+
+        if (fromIndex < player.mediaItemCount && toIndex < player.mediaItemCount) {
+            player.moveMediaItem(fromIndex, toIndex)
+        }
+        val updatedQueue = currentQueue.toMutableList().apply {
+            val item = removeAt(fromIndex)
+            add(toIndex, item)
+        }
+        val newIndex = player.currentMediaItemIndex.coerceIn(0, updatedQueue.lastIndex)
+        _uiState.update {
+            it.copy(
+                queue = updatedQueue,
+                currentIndex = newIndex,
+                currentTrack = updatedQueue.getOrNull(newIndex)
+            )
+        }
+    }
+
+    fun removePlayedFromQueue() {
+        if (_uiState.value.queueLocked) return
+        val player = controller ?: return
+        val currentQueue = _uiState.value.queue
+        val curIdx = _uiState.value.currentIndex
+        if (curIdx <= 0 || curIdx !in currentQueue.indices) return
+
+        val countToRemove = curIdx.coerceAtMost(player.mediaItemCount)
+        if (countToRemove > 0) {
+            player.removeMediaItems(0, countToRemove)
+        }
+        val updatedQueue = currentQueue.drop(curIdx)
+        _uiState.update {
+            it.copy(
+                queue = updatedQueue,
+                currentIndex = 0,
+                currentTrack = updatedQueue.firstOrNull()
+            )
+        }
+    }
+
+    fun clearUpcomingQueue() {
+        if (_uiState.value.queueLocked) return
+        val player = controller ?: return
+        val active = _uiState.value.currentTrack ?: return
+        val curIdx = player.currentMediaItemIndex
+        if (curIdx in 0 until player.mediaItemCount) {
+            if (curIdx + 1 < player.mediaItemCount) {
+                player.removeMediaItems(curIdx + 1, player.mediaItemCount)
+            }
+            if (curIdx > 0) {
+                player.removeMediaItems(0, curIdx)
+            }
+        }
+        queueLookup.clear()
+        queueLookup[active.id] = active
+        _uiState.update {
+            it.copy(
+                queue = listOf(active),
+                currentIndex = 0,
+                currentTrack = active
             )
         }
     }

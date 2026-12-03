@@ -3,6 +3,7 @@ package com.sonara.music.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
@@ -12,7 +13,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -27,22 +27,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -67,7 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.sonara.music.ui.theme.LocalSonaraIsDarkTheme
+import com.sonara.music.data.local.PlayerSliderStyle
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -76,13 +78,14 @@ enum class DockTab(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    HOME("Home", Icons.Rounded.Home, Icons.Outlined.Home),
-    SEARCH("Search", Icons.Rounded.Search, Icons.Outlined.Search),
-    LIBRARY("Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic)
+    HOME("Beranda", Icons.Rounded.Home, Icons.Outlined.Home),
+    SEARCH("Cari", Icons.Rounded.Search, Icons.Outlined.Search),
+    LIBRARY("Pustaka", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic),
+    YOU("Kamu", Icons.Rounded.Person, Icons.Outlined.Person)
 }
 
 /**
- * Sonara Signature floating frosted glass pill navigation dock.
+ * Sonara Signature 4-tab Floating Liquid Glass Pill Navigation Dock.
  */
 @Composable
 fun FloatingGlassPillDock(
@@ -90,31 +93,18 @@ fun FloatingGlassPillDock(
     onSelectTab: (DockTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = LocalSonaraIsDarkTheme.current
-    val glassBg = if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
-    } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
-    }
-    val borderColor = if (isDark) {
-        Color.White.copy(alpha = 0.13f)
-    } else {
-        Color.Black.copy(alpha = 0.08f)
-    }
+    val dockShape = remember { ContinuousSquircleShape(30.dp) }
+    val itemShape = remember { ContinuousSquircleShape(24.dp) }
 
-    Surface(
+    Box(
         modifier = modifier
-            .padding(horizontal = 20.dp)
-            .fillMaxWidth(),
-        shape = RoundedCornerShape(32.dp),
-        color = glassBg,
-        shadowElevation = 14.dp,
-        tonalElevation = 6.dp
+            .padding(horizontal = 16.dp)
+            .fillMaxWidth()
+            .sonaraGlassSurface(shape = dockShape, borderAlpha = 0.22f)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
     ) {
         Row(
-            modifier = Modifier
-                .border(1.dp, borderColor, RoundedCornerShape(32.dp))
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -139,19 +129,19 @@ fun FloatingGlassPillDock(
                     label = "dockPillTint"
                 )
 
-                Row(
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(26.dp))
+                        .clip(itemShape)
                         .background(pillBg)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = { onSelectTab(tab) }
                         )
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Icon(
                         imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -159,10 +149,9 @@ fun FloatingGlassPillDock(
                         tint = tint,
                         modifier = Modifier.size(21.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 10.5.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = tint,
                         maxLines = 1
@@ -174,9 +163,163 @@ fun FloatingGlassPillDock(
 }
 
 /**
- * Interactive Metrolist/Media3-style squiggly seekbar:
- * animates as a flowing sine wave while playing and flattens smoothly when paused or scrubbing.
+ * Unified seekbar supporting all 5 Sonara/Auvalys-inspired slider styles:
+ * Squiggly, Wavy, iOS Pill, Slim, and Default M3.
  */
+@Composable
+fun SonaraSeekBar(
+    progress: Float,
+    isPlaying: Boolean,
+    style: PlayerSliderStyle,
+    onSeekFinished: (Float) -> Unit,
+    onSeekPreview: ((Float) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    activeColor: Color = Color.White,
+    inactiveColor: Color = Color.White.copy(alpha = 0.25f)
+) {
+    when (style) {
+        PlayerSliderStyle.DEFAULT -> {
+            val clamped = progress.coerceIn(0f, 1f)
+            var isDragging by remember { mutableStateOf(false) }
+            var dragVal by remember { mutableFloatStateOf(clamped) }
+            Slider(
+                value = if (isDragging) dragVal else clamped,
+                onValueChange = {
+                    isDragging = true
+                    dragVal = it
+                    onSeekPreview?.invoke(it)
+                },
+                onValueChangeFinished = {
+                    val finalVal = dragVal
+                    isDragging = false
+                    onSeekFinished(finalVal)
+                },
+                colors = SliderDefaults.colors(
+                    thumbColor = activeColor,
+                    activeTrackColor = activeColor,
+                    inactiveTrackColor = inactiveColor
+                ),
+                modifier = modifier.fillMaxWidth()
+            )
+        }
+
+        PlayerSliderStyle.IOS_PILL -> {
+            val clamped = progress.coerceIn(0f, 1f)
+            var isDragging by remember { mutableStateOf(false) }
+            var dragProgress by remember { mutableFloatStateOf(clamped) }
+            val shown = if (isDragging) dragProgress else clamped
+            val barHeight by animateDpAsState(
+                targetValue = if (isDragging) 11.dp else 6.dp,
+                animationSpec = tween(160),
+                label = "iosPillHeight"
+            )
+
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            onSeekFinished(frac)
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                isDragging = true
+                                val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                dragProgress = frac
+                                onSeekPreview?.invoke(frac)
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                dragProgress = frac
+                                onSeekPreview?.invoke(frac)
+                            },
+                            onDragEnd = {
+                                val finalFrac = dragProgress
+                                isDragging = false
+                                onSeekFinished(finalFrac)
+                            },
+                            onDragCancel = { isDragging = false }
+                        )
+                    },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(barHeight)
+                ) {
+                    val radius = size.height / 2f
+                    drawRoundRect(
+                        color = inactiveColor,
+                        size = size,
+                        cornerRadius = CornerRadius(radius, radius)
+                    )
+                    if (shown > 0f) {
+                        drawRoundRect(
+                            color = activeColor,
+                            size = Size((size.width * shown).coerceAtLeast(size.height), size.height),
+                            cornerRadius = CornerRadius(radius, radius)
+                        )
+                    }
+                }
+            }
+        }
+
+        PlayerSliderStyle.SLIM -> {
+            WaveOrSlimSeekBar(
+                progress = progress,
+                isPlaying = isPlaying,
+                amplitudeDp = 0f,
+                wavelengthDp = 24f,
+                trackStrokeDp = 2.4f,
+                usePillThumb = false,
+                onSeekFinished = onSeekFinished,
+                onSeekPreview = onSeekPreview,
+                modifier = modifier,
+                activeColor = activeColor,
+                inactiveColor = inactiveColor
+            )
+        }
+
+        PlayerSliderStyle.WAVY -> {
+            WaveOrSlimSeekBar(
+                progress = progress,
+                isPlaying = isPlaying,
+                amplitudeDp = 4.2f,
+                wavelengthDp = 36f,
+                trackStrokeDp = 3.2f,
+                usePillThumb = false,
+                onSeekFinished = onSeekFinished,
+                onSeekPreview = onSeekPreview,
+                modifier = modifier,
+                activeColor = activeColor,
+                inactiveColor = inactiveColor
+            )
+        }
+
+        PlayerSliderStyle.SQUIGGLY -> {
+            WaveOrSlimSeekBar(
+                progress = progress,
+                isPlaying = isPlaying,
+                amplitudeDp = 3.2f,
+                wavelengthDp = 24f,
+                trackStrokeDp = 3.2f,
+                usePillThumb = true,
+                onSeekFinished = onSeekFinished,
+                onSeekPreview = onSeekPreview,
+                modifier = modifier,
+                activeColor = activeColor,
+                inactiveColor = inactiveColor
+            )
+        }
+    }
+}
+
 @Composable
 fun SquigglySeekBar(
     progress: Float,
@@ -187,18 +330,47 @@ fun SquigglySeekBar(
     activeColor: Color = Color.White,
     inactiveColor: Color = Color.White.copy(alpha = 0.25f)
 ) {
+    WaveOrSlimSeekBar(
+        progress = progress,
+        isPlaying = isPlaying,
+        amplitudeDp = 3.2f,
+        wavelengthDp = 24f,
+        trackStrokeDp = 3.2f,
+        usePillThumb = true,
+        onSeekFinished = onSeekFinished,
+        onSeekPreview = onSeekPreview,
+        modifier = modifier,
+        activeColor = activeColor,
+        inactiveColor = inactiveColor
+    )
+}
+
+@Composable
+private fun WaveOrSlimSeekBar(
+    progress: Float,
+    isPlaying: Boolean,
+    amplitudeDp: Float,
+    wavelengthDp: Float,
+    trackStrokeDp: Float,
+    usePillThumb: Boolean,
+    onSeekFinished: (Float) -> Unit,
+    onSeekPreview: ((Float) -> Unit)?,
+    modifier: Modifier,
+    activeColor: Color,
+    inactiveColor: Color
+) {
     val clampedProgress = progress.coerceIn(0f, 1f)
     var isDragging by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableFloatStateOf(clampedProgress) }
     val displayProgress = if (isDragging) dragProgress else clampedProgress
 
     val waveMultiplier by animateFloatAsState(
-        targetValue = if (isPlaying && !isDragging) 1f else 0f,
+        targetValue = if (isPlaying && !isDragging && amplitudeDp > 0f) 1f else 0f,
         animationSpec = tween(durationMillis = 320),
-        label = "squigglyAmp"
+        label = "seekWaveAmp"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "squigglyPhase")
+    val infiniteTransition = rememberInfiniteTransition(label = "seekWavePhase")
     val phase by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = (2f * PI).toFloat(),
@@ -206,7 +378,7 @@ fun SquigglySeekBar(
             animation = tween(durationMillis = 1200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "squigglyWavePhase"
+        label = "seekPhase"
     )
 
     Canvas(
@@ -238,20 +410,15 @@ fun SquigglySeekBar(
                         isDragging = false
                         onSeekFinished(finalFrac)
                     },
-                    onDragCancel = {
-                        isDragging = false
-                    }
+                    onDragCancel = { isDragging = false }
                 )
             }
     ) {
         val centerY = size.height / 2f
-        val thumbHalfWidth = 2.dp.toPx()
-        val thumbHalfHeight = if (isDragging) 11.dp.toPx() else 9.dp.toPx()
-        val trackStroke = 3.2.dp.toPx()
+        val trackStroke = trackStrokeDp.dp.toPx()
         val usableWidth = size.width
         val activeEndX = (usableWidth * displayProgress).coerceIn(0f, usableWidth)
 
-        // Inactive track segment
         if (activeEndX < usableWidth) {
             drawLine(
                 color = inactiveColor,
@@ -262,37 +429,56 @@ fun SquigglySeekBar(
             )
         }
 
-        // Active squiggly / flat segment
         if (activeEndX > 0f) {
-            val amplitude = 3.2.dp.toPx() * waveMultiplier
-            val wavelength = 24.dp.toPx()
-            val path = Path()
-            val stepPx = 3f
-            var x = 0f
-            path.moveTo(0f, centerY + amplitude * sin(-phase))
-            while (x < activeEndX) {
-                x = (x + stepPx).coerceAtMost(activeEndX)
-                val angle = (x / wavelength) * (2f * PI).toFloat() - phase
-                val y = centerY + amplitude * sin(angle)
-                path.lineTo(x, y)
+            if (amplitudeDp <= 0f || waveMultiplier <= 0.01f) {
+                drawLine(
+                    color = activeColor,
+                    start = Offset(0f, centerY),
+                    end = Offset(activeEndX, centerY),
+                    strokeWidth = trackStroke,
+                    cap = StrokeCap.Round
+                )
+            } else {
+                val amplitude = amplitudeDp.dp.toPx() * waveMultiplier
+                val wavelength = wavelengthDp.dp.toPx()
+                val path = Path()
+                val stepPx = 3f
+                var x = 0f
+                path.moveTo(0f, centerY + amplitude * sin(-phase))
+                while (x < activeEndX) {
+                    x = (x + stepPx).coerceAtMost(activeEndX)
+                    val angle = (x / wavelength) * (2f * PI).toFloat() - phase
+                    val y = centerY + amplitude * sin(angle)
+                    path.lineTo(x, y)
+                }
+                drawPath(
+                    path = path,
+                    color = activeColor,
+                    style = Stroke(width = trackStroke, cap = StrokeCap.Round)
+                )
             }
-            drawPath(
-                path = path,
-                color = activeColor,
-                style = Stroke(width = trackStroke, cap = StrokeCap.Round)
-            )
         }
 
-        // Vertical pill thumb
-        drawRoundRect(
-            color = activeColor,
-            topLeft = Offset(
-                x = (activeEndX - thumbHalfWidth).coerceIn(0f, usableWidth - thumbHalfWidth * 2f),
-                y = centerY - thumbHalfHeight
-            ),
-            size = Size(thumbHalfWidth * 2f, thumbHalfHeight * 2f),
-            cornerRadius = CornerRadius(thumbHalfWidth, thumbHalfWidth)
-        )
+        if (usePillThumb) {
+            val thumbHalfWidth = 2.dp.toPx()
+            val thumbHalfHeight = if (isDragging) 11.dp.toPx() else 9.dp.toPx()
+            drawRoundRect(
+                color = activeColor,
+                topLeft = Offset(
+                    x = (activeEndX - thumbHalfWidth).coerceIn(0f, usableWidth - thumbHalfWidth * 2f),
+                    y = centerY - thumbHalfHeight
+                ),
+                size = Size(thumbHalfWidth * 2f, thumbHalfHeight * 2f),
+                cornerRadius = CornerRadius(thumbHalfWidth, thumbHalfWidth)
+            )
+        } else {
+            val radius = if (isDragging) 7.5.dp.toPx() else 5.5.dp.toPx()
+            drawCircle(
+                color = activeColor,
+                radius = radius,
+                center = Offset(activeEndX.coerceIn(radius, (usableWidth - radius).coerceAtLeast(radius)), centerY)
+            )
+        }
     }
 }
 
@@ -376,7 +562,7 @@ fun SectionHeader(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f))
                     .clickable(onClick = onActionClick)
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
@@ -399,12 +585,11 @@ fun EmptyStateCard(
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val shape = remember { ContinuousSquircleShape(22.dp) }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+            .sonaraGlassSurface(shape = shape)
             .padding(22.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

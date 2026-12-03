@@ -1,9 +1,15 @@
 package com.sonara.music.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -29,25 +35,37 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -70,21 +88,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.sonara.music.data.local.LyricsAlignment
+import com.sonara.music.data.local.PlayerBackgroundStyle
+import com.sonara.music.data.local.SonaraSettings
+import com.sonara.music.data.lyrics.findInstrumentalInterludeProgress
 import com.sonara.music.domain.model.DownloadState
 import com.sonara.music.domain.model.SourceType
 import com.sonara.music.domain.model.Track
@@ -92,35 +121,29 @@ import com.sonara.music.playback.DspState
 import com.sonara.music.playback.PlaybackUiState
 import com.sonara.music.playback.SleepTimerMode
 import com.sonara.music.ui.LyricsUiState
+import com.sonara.music.ui.components.ContinuousSquircleShape
 import com.sonara.music.ui.components.DynamicMeshBackground
+import com.sonara.music.ui.components.MeshPalette
 import com.sonara.music.ui.components.MorphingPlayPauseButton
-import com.sonara.music.ui.components.SquigglySeekBar
+import com.sonara.music.ui.components.SonaraSeekBar
 import com.sonara.music.ui.components.TrackArtwork
 import com.sonara.music.ui.components.formatDurationMs
 import com.sonara.music.ui.components.rememberArtworkPalette
+import kotlin.math.PI
+import kotlin.math.sin
 
 enum class PlayerDrawerTab(val label: String) {
     UP_NEXT("Up Next"),
     LYRICS("Lirik")
 }
 
-/**
- * Fullscreen Now Playing content inside ExpandablePlayerSheet:
- * - Dynamic Mesh Gradient backdrop from album artwork
- * - Interactive audiophile quality/device pill linking straight to 10-Band EQ
- * - Horizontal swipeable artwork stage
- * - SquigglySeekBar + Morphing Play/Pause M3 Expressive controls
- * - Expandable bottom drawer for Up Next (Queue) and Kinetic/Word-by-Word Karaoke Lyrics
- */
 @Composable
 fun NowPlayingFullContent(
     playbackState: PlaybackUiState,
     lyricsState: LyricsUiState,
     dspState: DspState,
+    settings: SonaraSettings,
     downloadProgress: Float?,
-    showRomaji: Boolean,
-    showTranslation: Boolean,
-    autoplayEnabled: Boolean,
     drawerTab: PlayerDrawerTab?,
     collapseDragModifier: Modifier,
     onDrawerTabChange: (PlayerDrawerTab?) -> Unit,
@@ -137,11 +160,18 @@ fun NowPlayingFullContent(
     onToggleAutoplay: () -> Unit,
     onToggleRomaji: () -> Unit,
     onToggleTranslation: () -> Unit,
+    onToggleFloatingLyrics: () -> Unit,
+    onOpenShareLyrics: (Int) -> Unit,
     onOpenEq: () -> Unit,
     onSelectSleepTimer: (SleepTimerMode) -> Unit,
     onSetSpeedPitch: (Float, Float) -> Unit,
     onJumpToQueueIndex: (Int) -> Unit,
-    onRemoveFromQueue: (Int) -> Unit
+    onRemoveFromQueue: (Int) -> Unit,
+    onMoveQueueItem: (Int, Int) -> Unit,
+    onToggleQueueLock: () -> Unit,
+    onRemovePlayedFromQueue: () -> Unit,
+    onClearUpcomingQueue: () -> Unit,
+    onSaveQueueAsPlaylist: () -> Unit
 ) {
     val track = playbackState.currentTrack ?: return
     val palette = rememberArtworkPalette(track.artworkUri, track.title)
@@ -150,6 +180,7 @@ fun NowPlayingFullContent(
     var showSleepDialog by remember { mutableStateOf(false) }
     var showSpeedDialog by remember { mutableStateOf(false) }
     var previewSeekFraction by remember { mutableStateOf<Float?>(null) }
+    var lyricsFullscreen by remember { mutableStateOf(false) }
 
     val artScale by animateFloatAsState(
         targetValue = if (playbackState.isPlaying) 1f else 0.90f,
@@ -166,7 +197,11 @@ fun NowPlayingFullContent(
     val swipeThresholdPx = with(density) { 88.dp.toPx() }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        DynamicMeshBackground(palette = palette)
+        PlayerBackgroundLayer(
+            style = settings.playerBackgroundStyle,
+            artworkUri = track.artworkUri,
+            palette = palette
+        )
 
         Column(
             modifier = Modifier
@@ -176,7 +211,7 @@ fun NowPlayingFullContent(
                 .padding(horizontal = 22.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Bar (supports vertical drag-to-collapse)
+            // Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -189,12 +224,11 @@ fun NowPlayingFullContent(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
+                        .background(Color.White.copy(alpha = 0.14f))
                 ) {
                     Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Tutup", tint = Color.White)
                 }
 
-                // Interactive Audiophile Quality & Output Device Pill -> opens 10-Band EQ
                 val audiophileText = buildString {
                     append(track.audioFormat.uppercase())
                     if (track.bitrateKbps > 0) {
@@ -246,13 +280,13 @@ fun NowPlayingFullContent(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
+                        .background(Color.White.copy(alpha = 0.14f))
                 ) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = "Opsi Lagu", tint = Color.White)
                 }
             }
 
-            // Center Stage: Swipeable Artwork + Track Header
+            // Center Artwork Stage
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -287,14 +321,15 @@ fun NowPlayingFullContent(
                                 )
                             }
                     ) {
+                        val artShape = remember { ContinuousSquircleShape(28.dp) }
                         TrackArtwork(
                             artworkUri = track.artworkUri,
                             title = track.title,
-                            size = 284.dp,
-                            cornerRadius = 26.dp,
+                            size = 286.dp,
+                            cornerRadius = 28.dp,
                             modifier = Modifier
                                 .scale(artScale)
-                                .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(26.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.24f), artShape)
                         )
                     }
 
@@ -392,14 +427,15 @@ fun NowPlayingFullContent(
                 }
             }
 
-            // Squiggly Seekbar + Duration Row
+            // Dynamic 5-Style Seekbar + Duration Row
             val duration = playbackState.durationMs.coerceAtLeast(1L)
             val actualProgress = (playbackState.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
             val shownPosMs = previewSeekFraction?.let { (it * duration).toLong() } ?: playbackState.positionMs
 
-            SquigglySeekBar(
+            SonaraSeekBar(
                 progress = actualProgress,
                 isPlaying = playbackState.isPlaying,
+                style = settings.sliderStyle,
                 onSeekPreview = { previewSeekFraction = it },
                 onSeekFinished = { frac ->
                     previewSeekFraction = null
@@ -437,7 +473,7 @@ fun NowPlayingFullContent(
 
             Spacer(Modifier.height(10.dp))
 
-            // M3 Expressive Transport Controls
+            // Transport Controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -482,7 +518,7 @@ fun NowPlayingFullContent(
 
             Spacer(Modifier.height(14.dp))
 
-            // Metrolist-style Bottom Drawer Bar: UP NEXT | LIRIK + Quick Tools
+            // Bottom Drawer Strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -521,7 +557,7 @@ fun NowPlayingFullContent(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PlayerPillButton(active = autoplayEnabled, onClick = onToggleAutoplay) {
+                    PlayerPillButton(active = settings.autoplayEnabled, onClick = onToggleAutoplay) {
                         Icon(Icons.Rounded.AllInclusive, contentDescription = "Radio", modifier = Modifier.size(16.dp))
                     }
                     PlayerPillButton(
@@ -540,7 +576,7 @@ fun NowPlayingFullContent(
             }
         }
 
-        // Expandable Frosted Glass Drawer for Up Next & Kinetic Karaoke Lyrics
+        // Expandable Frosted Drawer (Up Next Queue + Apple Music Lyrics)
         AnimatedVisibility(
             visible = drawerTab != null,
             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
@@ -553,15 +589,26 @@ fun NowPlayingFullContent(
                     track = track,
                     playbackState = playbackState,
                     lyricsState = lyricsState,
-                    showRomaji = showRomaji,
-                    showTranslation = showTranslation,
+                    settings = settings,
+                    isFullscreen = lyricsFullscreen && drawerTab == PlayerDrawerTab.LYRICS,
+                    onToggleFullscreen = { lyricsFullscreen = !lyricsFullscreen },
                     onSelectTab = onDrawerTabChange,
-                    onClose = { onDrawerTabChange(null) },
+                    onClose = {
+                        lyricsFullscreen = false
+                        onDrawerTabChange(null)
+                    },
                     onSeekTo = onSeekTo,
                     onToggleRomaji = onToggleRomaji,
                     onToggleTranslation = onToggleTranslation,
+                    onToggleFloatingLyrics = onToggleFloatingLyrics,
+                    onOpenShareLyrics = onOpenShareLyrics,
                     onJumpToQueueIndex = onJumpToQueueIndex,
-                    onRemoveFromQueue = onRemoveFromQueue
+                    onRemoveFromQueue = onRemoveFromQueue,
+                    onMoveQueueItem = onMoveQueueItem,
+                    onToggleQueueLock = onToggleQueueLock,
+                    onRemovePlayedFromQueue = onRemovePlayedFromQueue,
+                    onClearUpcomingQueue = onClearUpcomingQueue,
+                    onSaveQueueAsPlaylist = onSaveQueueAsPlaylist
                 )
             }
         }
@@ -626,32 +673,116 @@ fun NowPlayingFullContent(
 }
 
 @Composable
+private fun PlayerBackgroundLayer(
+    style: PlayerBackgroundStyle,
+    artworkUri: String?,
+    palette: MeshPalette
+) {
+    val context = LocalContext.current
+    when (style) {
+        PlayerBackgroundStyle.DYNAMIC_MESH -> DynamicMeshBackground(palette = palette)
+
+        PlayerBackgroundStyle.AMOLED_SOLID -> {
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black))
+        }
+
+        PlayerBackgroundStyle.GRADIENT -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(palette.primary, palette.secondary, Color(0xFF07070B))
+                        )
+                    )
+            )
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
+        }
+
+        PlayerBackgroundStyle.FULL_COVER -> {
+            Box(modifier = Modifier.fillMaxSize().background(Color(0xFF08080D)))
+            if (!artworkUri.isNullOrBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context).data(artworkUri).crossfade(true).build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.55f),
+                                Color.Black.copy(alpha = 0.38f),
+                                Color.Black.copy(alpha = 0.85f)
+                            )
+                        )
+                    )
+            )
+        }
+
+        PlayerBackgroundStyle.BLURRED_COVER -> {
+            Box(modifier = Modifier.fillMaxSize().background(Color(0xFF08080D)))
+            if (!artworkUri.isNullOrBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context).data(artworkUri).crossfade(true).build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(46.dp)
+                )
+            }
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+        }
+    }
+}
+
+@Composable
 private fun ExpandablePlayerDrawer(
     activeTab: PlayerDrawerTab,
     track: Track,
     playbackState: PlaybackUiState,
     lyricsState: LyricsUiState,
-    showRomaji: Boolean,
-    showTranslation: Boolean,
+    settings: SonaraSettings,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
     onSelectTab: (PlayerDrawerTab) -> Unit,
     onClose: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onToggleRomaji: () -> Unit,
     onToggleTranslation: () -> Unit,
+    onToggleFloatingLyrics: () -> Unit,
+    onOpenShareLyrics: (Int) -> Unit,
     onJumpToQueueIndex: (Int) -> Unit,
-    onRemoveFromQueue: (Int) -> Unit
+    onRemoveFromQueue: (Int) -> Unit,
+    onMoveQueueItem: (Int, Int) -> Unit,
+    onToggleQueueLock: () -> Unit,
+    onRemovePlayedFromQueue: () -> Unit,
+    onClearUpcomingQueue: () -> Unit,
+    onSaveQueueAsPlaylist: () -> Unit
 ) {
+    val heightFraction by animateFloatAsState(
+        targetValue = if (isFullscreen) 1.0f else 0.84f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "drawerHeight"
+    )
+    val drawerShape = if (isFullscreen) RoundedCornerShape(0.dp) else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight(0.84f)
-            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .background(Color(0xF0101016))
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .fillMaxHeight(heightFraction)
+            .clip(drawerShape)
+            .background(Color(0xF20D0D13))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), drawerShape)
+            .let { if (isFullscreen) it.statusBarsPadding() else it }
             .navigationBarsPadding()
             .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
-        // Drag-down handle & Tab switcher (drag gesture stays exclusively on header so LazyColumn scrolls cleanly)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -688,8 +819,19 @@ private fun ExpandablePlayerDrawer(
                         }
                     }
                 }
-                IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Tutup Drawer", tint = Color.White)
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (activeTab == PlayerDrawerTab.LYRICS) {
+                        IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                contentDescription = "Layar Penuh",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                    IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Tutup Drawer", tint = Color.White)
+                    }
                 }
             }
         }
@@ -700,21 +842,28 @@ private fun ExpandablePlayerDrawer(
             PlayerDrawerTab.UP_NEXT -> QueuePanel(
                 queue = playbackState.queue,
                 currentIndex = playbackState.currentIndex,
+                queueLocked = playbackState.queueLocked,
                 onSelectIndex = {
                     onJumpToQueueIndex(it)
                     onClose()
                 },
-                onRemoveIndex = onRemoveFromQueue
+                onRemoveIndex = onRemoveFromQueue,
+                onMoveItem = onMoveQueueItem,
+                onToggleLock = onToggleQueueLock,
+                onRemovePlayed = onRemovePlayedFromQueue,
+                onClearUpcoming = onClearUpcomingQueue,
+                onSaveAsPlaylist = onSaveQueueAsPlaylist
             )
 
             PlayerDrawerTab.LYRICS -> KineticLyricsPanel(
                 track = track,
                 positionMs = playbackState.positionMs,
                 lyricsState = lyricsState,
-                showRomaji = showRomaji,
-                showTranslation = showTranslation,
+                settings = settings,
                 onToggleRomaji = onToggleRomaji,
                 onToggleTranslation = onToggleTranslation,
+                onToggleFloatingLyrics = onToggleFloatingLyrics,
+                onOpenShareLyrics = onOpenShareLyrics,
                 onSeekTo = onSeekTo
             )
         }
@@ -726,20 +875,35 @@ private fun KineticLyricsPanel(
     track: Track,
     positionMs: Long,
     lyricsState: LyricsUiState,
-    showRomaji: Boolean,
-    showTranslation: Boolean,
+    settings: SonaraSettings,
     onToggleRomaji: () -> Unit,
     onToggleTranslation: () -> Unit,
+    onToggleFloatingLyrics: () -> Unit,
+    onOpenShareLyrics: (Int) -> Unit,
     onSeekTo: (Long) -> Unit
 ) {
     val listState = rememberLazyListState()
     val doc = lyricsState.document
     val activeIdx = doc?.activeLineIndexAt(positionMs) ?: -1
+    val interludeProgress = if (settings.lyricsIntervalDots && doc != null && doc.isSynced) {
+        findInstrumentalInterludeProgress(doc.lines, positionMs)
+    } else null
 
     LaunchedEffect(activeIdx) {
         if (activeIdx >= 0) {
             listState.animateScrollToItem((activeIdx - 1).coerceAtLeast(0))
         }
+    }
+
+    val textAlign = when (settings.lyricsAlignment) {
+        LyricsAlignment.LEFT -> TextAlign.Start
+        LyricsAlignment.CENTER -> TextAlign.Center
+        LyricsAlignment.RIGHT -> TextAlign.End
+    }
+    val colAlign = when (settings.lyricsAlignment) {
+        LyricsAlignment.LEFT -> Alignment.Start
+        LyricsAlignment.CENTER -> Alignment.CenterHorizontally
+        LyricsAlignment.RIGHT -> Alignment.End
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -762,14 +926,35 @@ private fun KineticLyricsPanel(
                     color = Color.White.copy(alpha = 0.7f)
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PlayerPillButton(active = showRomaji, onClick = onToggleRomaji) {
-                    Text("Romaji", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (doc != null && doc.lines.isNotEmpty()) {
+                    item {
+                        PlayerPillButton(active = false, onClick = { onOpenShareLyrics(activeIdx.coerceAtLeast(0)) }) {
+                            Icon(Icons.Rounded.Share, contentDescription = "Bagikan Lirik", modifier = Modifier.size(14.dp))
+                        }
+                    }
                 }
-                PlayerPillButton(active = showTranslation, onClick = onToggleTranslation) {
-                    Text("ID", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                item {
+                    PlayerPillButton(active = settings.floatingLyricsEnabled, onClick = onToggleFloatingLyrics) {
+                        Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "Lirik Mengambang", modifier = Modifier.size(14.dp))
+                    }
+                }
+                item {
+                    PlayerPillButton(active = settings.showRomanization, onClick = onToggleRomaji) {
+                        Text("Romaji", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                item {
+                    PlayerPillButton(active = settings.showTranslation, onClick = onToggleTranslation) {
+                        Text("ID", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
+        }
+
+        if (interludeProgress != null) {
+            Spacer(Modifier.height(8.dp))
+            InstrumentalInterludeDots(alignment = colAlign)
         }
 
         Spacer(Modifier.height(10.dp))
@@ -803,10 +988,13 @@ private fun KineticLyricsPanel(
                         val alpha = when {
                             !doc.isSynced -> 0.92f
                             isActive -> 1f
-                            idx < activeIdx -> 0.38f
-                            else -> 0.54f
+                            idx < activeIdx -> 0.36f
+                            else -> 0.52f
                         }
+                        val inactiveBlur = if (settings.lyricsBlurInactive && doc.isSynced && !isActive) 2.2.dp else 0.dp
                         val nextTs = doc.lines.getOrNull(idx + 1)?.timestampMs
+                        val activeSizeSp = (23f * settings.lyricsTextScale).sp
+                        val inactiveSizeSp = (17.5f * settings.lyricsTextScale).sp
 
                         Column(
                             modifier = Modifier
@@ -814,7 +1002,9 @@ private fun KineticLyricsPanel(
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { if (doc.isSynced) onSeekTo(line.timestampMs) }
                                 .alpha(alpha)
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .let { if (inactiveBlur > 0.dp) it.blur(inactiveBlur) else it }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalAlignment = colAlign
                         ) {
                             if (isActive && line.words.isNotEmpty()) {
                                 val wordProgress = line.activeWordProgressAt(positionMs, nextTs)
@@ -841,35 +1031,43 @@ private fun KineticLyricsPanel(
                                 }
                                 Text(
                                     text = annotated,
-                                    fontSize = 23.sp,
-                                    lineHeight = 30.sp
+                                    fontSize = activeSizeSp,
+                                    lineHeight = (30f * settings.lyricsTextScale).sp,
+                                    textAlign = textAlign,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             } else {
                                 Text(
                                     text = line.text,
-                                    fontSize = if (isActive) 23.sp else 17.sp,
-                                    lineHeight = if (isActive) 30.sp else 23.sp,
+                                    fontSize = if (isActive) activeSizeSp else inactiveSizeSp,
+                                    lineHeight = ((if (isActive) 30f else 23f) * settings.lyricsTextScale).sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White
+                                    color = Color.White,
+                                    textAlign = textAlign,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
 
-                            if (showRomaji && !line.romanized.isNullOrBlank()) {
+                            if (settings.showRomanization && !line.romanized.isNullOrBlank()) {
                                 Spacer(Modifier.height(3.dp))
                                 Text(
                                     text = line.romanized,
-                                    fontSize = 13.sp,
+                                    fontSize = (13f * settings.lyricsTextScale).sp,
                                     color = Color(0xFFF5D0FE),
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = textAlign,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
-                            if (showTranslation && !line.translated.isNullOrBlank()) {
+                            if (settings.showTranslation && !line.translated.isNullOrBlank()) {
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = line.translated,
-                                    fontSize = 13.sp,
+                                    fontSize = (13f * settings.lyricsTextScale).sp,
                                     color = Color.White.copy(alpha = 0.82f),
-                                    fontStyle = FontStyle.Italic
+                                    fontStyle = FontStyle.Italic,
+                                    textAlign = textAlign,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
@@ -881,20 +1079,114 @@ private fun KineticLyricsPanel(
 }
 
 @Composable
+private fun InstrumentalInterludeDots(alignment: Alignment.Horizontal) {
+    val inf = rememberInfiniteTransition(label = "interludeDots")
+    val phase by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart),
+        label = "dotsPhase"
+    )
+    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = alignment) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = 0.12f))
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(3) { idx ->
+                val pulse = 0.55f + 0.45f * sin(phase - idx * 0.9f)
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .scale(pulse)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.45f + 0.5f * pulse.coerceIn(0f, 1f)))
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun QueuePanel(
     queue: List<Track>,
     currentIndex: Int,
+    queueLocked: Boolean,
     onSelectIndex: (Int) -> Unit,
-    onRemoveIndex: (Int) -> Unit
+    onRemoveIndex: (Int) -> Unit,
+    onMoveItem: (Int, Int) -> Unit,
+    onToggleLock: () -> Unit,
+    onRemovePlayed: () -> Unit,
+    onClearUpcoming: () -> Unit,
+    onSaveAsPlaylist: () -> Unit
 ) {
+    val totalDurationMs = remember(queue) { queue.sumOf { it.durationMs.coerceAtLeast(0L) } }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        Text(
-            text = "Antrean Putar (${queue.size})",
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            style = MaterialTheme.typography.titleMedium
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "Antrean Putar",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = "${queue.size} lagu · ${formatDurationMs(totalDurationMs)}",
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontSize = 11.5.sp
+                )
+            }
+            PlayerPillButton(active = queueLocked, onClick = onToggleLock) {
+                Icon(
+                    imageVector = if (queueLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                    contentDescription = "Kunci Antrean",
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(if (queueLocked) "Terkunci" else "Kunci", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                PlayerPillButton(active = false, onClick = onSaveAsPlaylist) {
+                    Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Simpan Playlist", fontSize = 11.sp)
+                }
+            }
+            if (!queueLocked && currentIndex > 0) {
+                item {
+                    PlayerPillButton(active = false, onClick = onRemovePlayed) {
+                        Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Hapus Terputar", fontSize = 11.sp)
+                    }
+                }
+            }
+            if (!queueLocked && queue.size > 1) {
+                item {
+                    PlayerPillButton(active = false, onClick = onClearUpcoming) {
+                        Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Kosongkan", fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
         Spacer(Modifier.height(10.dp))
+
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 24.dp)
@@ -928,14 +1220,26 @@ private fun QueuePanel(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (!active && queue.size > 1) {
-                        IconButton(onClick = { onRemoveIndex(idx) }, modifier = Modifier.size(32.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Hapus dari antrean",
-                                tint = Color.White.copy(alpha = 0.68f),
-                                modifier = Modifier.size(18.dp)
-                            )
+                    if (!queueLocked) {
+                        if (idx > 0) {
+                            IconButton(onClick = { onMoveItem(idx, idx - 1) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Naik", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        if (idx < queue.lastIndex) {
+                            IconButton(onClick = { onMoveItem(idx, idx + 1) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Turun", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        if (!active && queue.size > 1) {
+                            IconButton(onClick = { onRemoveIndex(idx) }, modifier = Modifier.size(28.dp)) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Hapus dari antrean",
+                                    tint = Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 }

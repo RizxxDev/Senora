@@ -1,7 +1,6 @@
 package com.sonara.music.ui.home
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.FilterChip
@@ -43,17 +43,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.sonara.music.domain.model.ListeningStats
 import com.sonara.music.domain.model.Playlist
 import com.sonara.music.domain.model.SourceType
 import com.sonara.music.domain.model.Track
+import com.sonara.music.ui.components.ContinuousSquircleShape
 import com.sonara.music.ui.components.EmptyStateCard
 import com.sonara.music.ui.components.SectionHeader
 import com.sonara.music.ui.components.TrackArtwork
 import com.sonara.music.ui.components.TrackRowItem
+import com.sonara.music.ui.components.sonaraGlassSurface
 import com.sonara.music.ui.theme.LocalSonaraIsDarkTheme
 import java.util.Calendar
 
@@ -71,8 +76,10 @@ fun HomeScreen(
     pinnedPlaylists: List<Playlist>,
     trendingTracks: List<Track>,
     stats: ListeningStats,
+    streakDays: Int,
     activeTrackId: String?,
     dspEnabled: Boolean,
+    nestedScrollConnection: NestedScrollConnection,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onOpenTrackMenu: (Track) -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
@@ -106,11 +113,13 @@ fun HomeScreen(
     val isDark = LocalSonaraIsDarkTheme.current
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(nestedScrollConnection),
         contentPadding = PaddingValues(top = 14.dp, bottom = 180.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // Clean Top Bar
+        // Clean Top Bar + Optional Streak Pill
         item {
             Row(
                 modifier = Modifier
@@ -125,11 +134,37 @@ fun HomeScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text(
-                        text = "Sonara",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Sonara",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (streakDays > 0) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x28F97316))
+                                    .clickable(onClick = onOpenStats)
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocalFireDepartment,
+                                    contentDescription = "Streak",
+                                    tint = Color(0xFFFB923C),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "${streakDays}h",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFB923C)
+                                )
+                            }
+                        }
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     HeaderIconCircle(
@@ -168,11 +203,11 @@ fun HomeScreen(
             }
         }
 
-        // Quick Picks — Metrolist 4-Row Horizontal Pager
+        // Quick Picks — 4-Row Horizontal Pager
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(
-                    title = "Quick Picks",
+                    title = "Pilihan Untuk Kamu",
                     subtitle = "Koleksi cepat untuk langsung diputar",
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
@@ -242,12 +277,13 @@ fun HomeScreen(
             }
         }
 
-        // Adaptive Listening Stats Summary Banner
+        // Adaptive Listening Stats Summary Banner (Squircle + Glass)
         item {
             val hours = stats.totalListenedMs / 3_600_000.0
             val topArtist = stats.topArtists.firstOrNull()?.artist ?: "—"
+            val bannerShape = remember { ContinuousSquircleShape(24.dp) }
             val bannerBrush = if (isDark) {
-                Brush.linearGradient(listOf(Color(0xFF3B0764), Color(0xFF701A75), Color(0xFF1E1B4B)))
+                Brush.linearGradient(listOf(Color(0xBB3B0764), Color(0xBB701A75), Color(0xBB1E1B4B)))
             } else {
                 Brush.linearGradient(listOf(Color(0xFFF3E8FF), Color(0xFFFCE7F3), Color(0xFFE0E7FF)))
             }
@@ -258,9 +294,8 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .sonaraGlassSurface(shape = bannerShape)
                     .background(bannerBrush)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
                     .clickable(onClick = onOpenStats)
                     .padding(16.dp)
             ) {
@@ -323,7 +358,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("Trending via NewPipe", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Sedang Tren via NewPipe", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text("YouTube & SoundCloud", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = onRefreshTrending) {
@@ -335,7 +370,7 @@ fun HomeScreen(
         if (trendingTracks.isEmpty()) {
             item {
                 Text(
-                    text = "Ketuk muat ulang atau cari lagu di tab Search untuk mulai streaming.",
+                    text = "Ketuk muat ulang atau cari lagu di tab Cari untuk mulai streaming.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp)
@@ -386,12 +421,11 @@ private fun HeaderIconCircle(
 
 @Composable
 private fun PlaylistCard(playlist: Playlist, onClick: () -> Unit) {
+    val cardShape = remember { ContinuousSquircleShape(20.dp) }
     Column(
         modifier = Modifier
             .width(148.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+            .sonaraGlassSurface(shape = cardShape)
             .clickable(onClick = onClick)
             .padding(10.dp)
     ) {
@@ -430,7 +464,7 @@ private fun StatMiniPill(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(ContinuousSquircleShape(14.dp))
             .background(bg)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally

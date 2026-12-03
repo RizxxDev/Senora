@@ -4,15 +4,24 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sonara.music.alarm.MusicAlarm
+import com.sonara.music.alarm.MusicAlarmCalculator
+import com.sonara.music.alarm.MusicAlarmScheduler
 import com.sonara.music.data.importer.ImportPreviewResult
 import com.sonara.music.data.importer.M3uCsvParser
 import com.sonara.music.data.importer.PlaylistImportEngine
 import com.sonara.music.data.local.AppFontStyle
 import com.sonara.music.data.local.AppThemeMode
+import com.sonara.music.data.local.ColorSource
 import com.sonara.music.data.local.FolderFilterMode
+import com.sonara.music.data.local.LibraryGridSize
+import com.sonara.music.data.local.LyricsAlignment
 import com.sonara.music.data.local.OfflineDownloadManager
+import com.sonara.music.data.local.PlayerBackgroundStyle
+import com.sonara.music.data.local.PlayerSliderStyle
 import com.sonara.music.data.local.SettingsRepository
 import com.sonara.music.data.local.SonaraSettings
+import com.sonara.music.data.local.SurfaceStyle
 import com.sonara.music.data.local.backup.BackupZipManager
 import com.sonara.music.data.local.db.AudioDeviceProfileEntity
 import com.sonara.music.data.local.db.EqDao
@@ -23,10 +32,15 @@ import com.sonara.music.data.provider.ProviderRegistry
 import com.sonara.music.data.repository.LibraryRepository
 import com.sonara.music.domain.model.AudioQuality
 import com.sonara.music.domain.model.DownloadState
+import com.sonara.music.domain.model.ListeningInsightsCalculator
 import com.sonara.music.domain.model.ListeningStats
 import com.sonara.music.domain.model.Playlist
+import com.sonara.music.domain.model.RecapSummary
 import com.sonara.music.domain.model.SourceType
+import com.sonara.music.domain.model.StreakInfo
 import com.sonara.music.domain.model.Track
+import com.sonara.music.lyrics.FloatingLyricSnapshot
+import com.sonara.music.lyrics.FloatingLyricsBus
 import com.sonara.music.playback.AudioCacheManager
 import com.sonara.music.playback.DspController
 import com.sonara.music.playback.DspState
@@ -104,6 +118,7 @@ class SonaraViewModel @Inject constructor(
     private val backupZipManager: BackupZipManager,
     private val audioCacheManager: AudioCacheManager,
     private val eqDao: EqDao,
+    private val alarmScheduler: MusicAlarmScheduler,
     val playbackController: PlaybackController,
     val dspController: DspController
 ) : ViewModel() {
@@ -142,6 +157,29 @@ class SonaraViewModel @Inject constructor(
             SharingStarted.WhileSubscribed(5000),
             ListeningStats(0L, 0, 0, 0, emptyList(), emptyList())
         )
+
+    val streakInfo: StateFlow<StreakInfo> = libraryRepository.playTimestamps
+        .map { ListeningInsightsCalculator.calculateStreak(it) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            StreakInfo(0, 0, false)
+        )
+
+    val recapSummary: StateFlow<RecapSummary> = combine(listeningStats, streakInfo) { st, streak ->
+        ListeningInsightsCalculator.buildRecap(st, streak)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        ListeningInsightsCalculator.buildRecap(
+            ListeningStats(0L, 0, 0, 0, emptyList(), emptyList()),
+            StreakInfo(0, 0, false)
+        )
+    )
+
+    val alarms: StateFlow<List<MusicAlarm>> = settings
+        .map { MusicAlarmCalculator.decodeList(it.alarmsJson) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val eqPresets: StateFlow<List<EqPresetEntity>> = eqDao.observePresets()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), EqPresetEntity.BUILT_IN_PRESETS)
@@ -230,6 +268,32 @@ class SonaraViewModel @Inject constructor(
         loadTrending()
         observeCurrentTrackForLyrics()
         observePlaybackErrors()
+        observeFloatingLyricsSync()
+    }
+
+    private fun observeFloatingLyricsSync() {
+        viewModelScope.launch {
+            combine(playbackState, _lyricsState, settings) { pb, lyr, st ->
+                Triple(pb, lyr.document, st)
+            }.collectLatest { (pb, doc, st) ->
+                if (!st.floatingLyricsEnabled) return@collectLatest
+                val track = pb.currentTrack
+                if (track == null) {
+                    FloatingLyricsBus.update(FloatingLyricSnapshot())
+                    return@collectLatest
+                }
+                val idx = doc?.activeLineIndexAt(pb.positionMs) ?: -1
+                val line = if (idx >= 0) doc?.lines?.getOrNull(idx) else null
+                FloatingLyricsBus.update(
+                    FloatingLyricSnapshot(
+                        title = "${track.title} — ${track.artist}",
+                        lineText = line?.text ?: track.title,
+                        romanizedText = if (st.showRomanization) line?.romanized else null,
+                        isPlaying = pb.isPlaying
+                    )
+                )
+            }
+        }
     }
 
     private fun observePlaybackErrors() {
@@ -322,6 +386,82 @@ class SonaraViewModel @Inject constructor(
 
     fun removeFromQueue(index: Int) {
         playbackController.removeFromQueue(index)
+    }
+
+    fun toggleQueueLock() {
+        playbackController.toggleQueueLock()
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        playbackController.moveQueueItem(fromIndex, toIndex)
+    }
+
+    fun removePlayedFromQueue() {
+        playbackController.removePlayedFromQueue()
+        emitToast("Lagu yang sudah diputar dihapus dari antrean")
+    }
+
+    fun clearUpcomingQueue() {
+        playbackController.clearUpcomingQueue()
+        emitToast("Antrean dikosongkan")
+    }
+
+    fun saveQueueAsPlaylist() {
+        val queue = playbackState.value.queue
+        if (queue.isEmpty()) return
+        viewModelScope.launch {
+            val name = "Antrean (${queue.size} lagu)"
+            val created = libraryRepository.createPlaylist(name = name, tracks = queue)
+            emitToast("Disimpan ke playlist \"${created.name}\"")
+        }
+    }
+
+    fun batchPlayNext(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        tracks.asReversed().forEach { playbackController.addToQueueNext(it) }
+        emitToast("${tracks.size} lagu akan diputar berikutnya")
+    }
+
+    fun batchFavorite(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            tracks.forEach { t ->
+                if (!t.isFavorite) {
+                    libraryRepository.toggleFavorite(t)
+                    playbackController.refreshTrackInQueue(t.copy(isFavorite = true))
+                }
+            }
+            emitToast("${tracks.size} lagu ditandai Favorit")
+        }
+    }
+
+    fun batchDownload(tracks: List<Track>) {
+        val streamable = tracks.filter { it.sourceType != SourceType.LOCAL && it.downloadState != DownloadState.COMPLETED }
+        if (streamable.isEmpty()) {
+            emitToast("Semua lagu pilihan sudah offline")
+            return
+        }
+        viewModelScope.launch {
+            emitToast("Mengunduh ${streamable.size} lagu...")
+            var ok = 0
+            streamable.forEach { t ->
+                val res = offlineDownloadManager.downloadTrack(t)
+                res.onSuccess { updated ->
+                    playbackController.refreshTrackInQueue(updated)
+                    ok++
+                }
+            }
+            refreshStorageStats()
+            emitToast("Selesai mengunduh $ok/${streamable.size} lagu")
+        }
+    }
+
+    fun batchAddToPlaylist(playlistId: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            tracks.forEach { libraryRepository.addTrackToPlaylist(playlistId, it) }
+            emitToast("${tracks.size} lagu ditambahkan ke playlist")
+        }
     }
 
     fun toggleFavorite(track: Track) {
@@ -483,6 +623,13 @@ class SonaraViewModel @Inject constructor(
         }
     }
 
+    fun createPlaylistWithTracks(name: String, tracks: List<Track>) {
+        viewModelScope.launch {
+            val created = libraryRepository.createPlaylist(name = name, tracks = tracks)
+            emitToast("Playlist \"${created.name}\" (${created.trackCount} lagu) dibuat")
+        }
+    }
+
     fun addTrackToPlaylist(playlistId: String, track: Track) {
         viewModelScope.launch {
             libraryRepository.addTrackToPlaylist(playlistId, track)
@@ -618,6 +765,100 @@ class SonaraViewModel @Inject constructor(
 
     fun setFontStyle(style: AppFontStyle) {
         viewModelScope.launch { settingsRepository.setFontStyle(style) }
+    }
+
+    fun setSurfaceStyle(style: SurfaceStyle) {
+        viewModelScope.launch { settingsRepository.setSurfaceStyle(style) }
+    }
+
+    fun setColorSource(source: ColorSource) {
+        viewModelScope.launch { settingsRepository.setColorSource(source) }
+    }
+
+    fun setCustomAccentArgb(argb: Long) {
+        viewModelScope.launch { settingsRepository.setCustomAccentArgb(argb) }
+    }
+
+    fun setPlayerBackgroundStyle(style: PlayerBackgroundStyle) {
+        viewModelScope.launch { settingsRepository.setPlayerBackgroundStyle(style) }
+    }
+
+    fun setSliderStyle(style: PlayerSliderStyle) {
+        viewModelScope.launch { settingsRepository.setSliderStyle(style) }
+    }
+
+    fun setLyricsBlurInactive(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setLyricsBlurInactive(enabled) }
+    }
+
+    fun setLyricsIntervalDots(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setLyricsIntervalDots(enabled) }
+    }
+
+    fun setLyricsAlignment(alignment: LyricsAlignment) {
+        viewModelScope.launch { settingsRepository.setLyricsAlignment(alignment) }
+    }
+
+    fun setLyricsTextScale(scale: Float) {
+        viewModelScope.launch { settingsRepository.setLyricsTextScale(scale) }
+    }
+
+    fun setCollapseDockOnScroll(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setCollapseDockOnScroll(enabled) }
+    }
+
+    fun toggleLibraryGridSize() {
+        val next = if (settings.value.libraryGridSize == LibraryGridSize.LARGE) {
+            LibraryGridSize.SMALL
+        } else {
+            LibraryGridSize.LARGE
+        }
+        viewModelScope.launch { settingsRepository.setLibraryGridSize(next) }
+    }
+
+    fun setFloatingLyricsEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setFloatingLyricsEnabled(enabled) }
+    }
+
+    // ==================== MUSIC ALARMS ====================
+    fun addOrUpdateAlarm(alarm: MusicAlarm) {
+        viewModelScope.launch {
+            val current = alarms.value.filterNot { it.id == alarm.id } + alarm
+            settingsRepository.setAlarmsJson(MusicAlarmCalculator.encodeList(current))
+            alarmScheduler.schedule(alarm)
+            emitToast("Alarm ${"%02d:%02d".format(alarm.hour, alarm.minute)} disimpan")
+        }
+    }
+
+    fun toggleAlarm(alarmId: String) {
+        viewModelScope.launch {
+            val updated = alarms.value.map {
+                if (it.id == alarmId) it.copy(enabled = !it.enabled) else it
+            }
+            settingsRepository.setAlarmsJson(MusicAlarmCalculator.encodeList(updated))
+            updated.firstOrNull { it.id == alarmId }?.let { alarmScheduler.schedule(it) }
+        }
+    }
+
+    fun deleteAlarm(alarmId: String) {
+        viewModelScope.launch {
+            alarmScheduler.cancel(alarmId)
+            val updated = alarms.value.filterNot { it.id == alarmId }
+            settingsRepository.setAlarmsJson(MusicAlarmCalculator.encodeList(updated))
+            emitToast("Alarm dihapus")
+        }
+    }
+
+    fun triggerAlarmPlayback(playlistId: String, shuffle: Boolean) {
+        viewModelScope.launch {
+            val tracks = libraryRepository.getPlaylistTracksSnapshot(playlistId)
+            if (tracks.isNotEmpty()) {
+                val ordered = if (shuffle) tracks.shuffled() else tracks
+                playbackController.playTrack(ordered.first(), ordered)
+            } else {
+                emitToast("Playlist alarm kosong")
+            }
+        }
     }
 
     fun setAudioQuality(quality: AudioQuality) {

@@ -5,15 +5,19 @@ import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,10 +33,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,8 +57,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -127,9 +138,6 @@ private fun deterministicPalette(seed: String): MeshPalette {
     return palettes[abs(seed.hashCode()) % palettes.size]
 }
 
-/**
- * Apple Music-inspired organic moving mesh gradient derived from the active album artwork palette.
- */
 @Composable
 fun DynamicMeshBackground(
     palette: MeshPalette,
@@ -209,10 +217,11 @@ fun TrackArtwork(
     modifier: Modifier = Modifier
 ) {
     val palette = remember(title) { deterministicPalette(title) }
+    val shape = remember(cornerRadius) { ContinuousSquircleShape(cornerRadius) }
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(cornerRadius))
+            .clip(shape)
             .background(Brush.linearGradient(listOf(palette.primary, palette.secondary))),
         contentAlignment = Alignment.Center
     ) {
@@ -286,9 +295,7 @@ private fun Track.microTag(): String = when (sourceType) {
 }
 
 /**
- * Clean Hybrid Metrolist + OuterTune track row:
- * spacious artwork, concise subtitle with subtle format/source micro-tag & duration,
- * playing indicator when active, and ⋮ / long-press triggering TrackActionBottomSheet.
+ * Clean Hybrid Metrolist + OuterTune track row with optional multi-select & swipe-right-to-play-next.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -298,110 +305,187 @@ fun TrackRowItem(
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier,
-    trailingBadge: String? = null
+    trailingBadge: String? = null,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onSwipePlayNext: (() -> Unit)? = null
 ) {
-    val containerColor = if (isActive) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
-    } else {
-        Color.Transparent
+    val containerColor = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f)
+        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
+        else -> Color.Transparent
     }
+    val rowShape = remember { ContinuousSquircleShape(14.dp) }
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) { 78.dp.toPx() }
+    var dragOffsetX by remember(track.id) { mutableFloatStateOf(0f) }
+    val animatedDragX by animateFloatAsState(
+        targetValue = dragOffsetX,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "rowSwipeX"
+    )
 
-    Row(
+    val swipeModifier = if (onSwipePlayNext != null && !isSelectionMode) {
+        Modifier.pointerInput(track.id) {
+            detectHorizontalDragGestures(
+                onHorizontalDrag = { change, dragAmount ->
+                    val next = (dragOffsetX + dragAmount).coerceIn(0f, swipeThresholdPx * 1.3f)
+                    if (next > 0f || dragOffsetX > 0f) {
+                        change.consume()
+                        dragOffsetX = next
+                    }
+                },
+                onDragEnd = {
+                    if (dragOffsetX >= swipeThresholdPx) {
+                        onSwipePlayNext()
+                    }
+                    dragOffsetX = 0f
+                },
+                onDragCancel = { dragOffsetX = 0f }
+            )
+        }
+    } else Modifier
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(containerColor)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onMoreClick
-            )
-            .padding(horizontal = 8.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .clip(rowShape)
+            .then(swipeModifier)
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            TrackArtwork(
-                artworkUri = track.artworkUri,
-                title = track.title,
-                size = 52.dp,
-                cornerRadius = 12.dp
-            )
-            if (isActive) {
-                Box(
+        if (animatedDragX > 4f) {
+            Row(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Putar Berikutnya",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationX = animatedDragX }
+                .clip(rowShape)
+                .background(containerColor)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onMoreClick
+                )
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isSelectionMode) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = if (isSelected) "Dipilih" else "Belum dipilih",
+                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Black.copy(alpha = 0.45f)),
-                    contentAlignment = Alignment.Center
+                        .padding(end = 10.dp)
+                        .size(22.dp)
+                )
+            }
+
+            Box(contentAlignment = Alignment.Center) {
+                TrackArtwork(
+                    artworkUri = track.artworkUri,
+                    title = track.title,
+                    size = 52.dp,
+                    cornerRadius = 12.dp
+                )
+                if (isActive) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(ContinuousSquircleShape(12.dp))
+                            .background(Color.Black.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = "Sedang diputar",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (track.downloadState == DownloadState.COMPLETED && track.sourceType != SourceType.LOCAL) {
+                        Icon(
+                            imageVector = Icons.Rounded.DownloadDone,
+                            contentDescription = "Tersimpan offline",
+                            tint = Color(0xFF34D399),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(3.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MicroMetaChip(text = track.microTag())
+                    val durationSuffix = if (track.durationMs > 0L) " • ${formatDurationMs(track.durationMs)}" else ""
+                    Text(
+                        text = "${track.artist}$durationSuffix",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (!trailingBadge.isNullOrBlank()) {
+                Spacer(Modifier.width(6.dp))
+                MicroMetaChip(text = trailingBadge)
+            }
+
+            if (!isSelectionMode) {
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = "Sedang diputar",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Opsi lagu",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
-        }
-
-        Spacer(Modifier.width(12.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                    color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                if (track.downloadState == DownloadState.COMPLETED && track.sourceType != SourceType.LOCAL) {
-                    Icon(
-                        imageVector = Icons.Rounded.DownloadDone,
-                        contentDescription = "Tersimpan offline",
-                        tint = Color(0xFF34D399),
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(3.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                MicroMetaChip(text = track.microTag())
-                val durationSuffix = if (track.durationMs > 0L) " • ${formatDurationMs(track.durationMs)}" else ""
-                Text(
-                    text = "${track.artist}$durationSuffix",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        if (!trailingBadge.isNullOrBlank()) {
-            Spacer(Modifier.width(6.dp))
-            MicroMetaChip(text = trailingBadge)
-        }
-
-        IconButton(
-            onClick = onMoreClick,
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.MoreVert,
-                contentDescription = "Opsi lagu",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp)
-            )
         }
     }
 }
@@ -413,30 +497,31 @@ fun TrackGridCard(
     isActive: Boolean,
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false
 ) {
     val palette = remember(track.title) { deterministicPalette(track.title) }
+    val cardShape = remember { ContinuousSquircleShape(18.dp) }
+    val artShape = remember { ContinuousSquircleShape(13.dp) }
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                else MaterialTheme.colorScheme.surfaceContainerLow
-            )
-            .border(
-                width = 1.dp,
-                color = if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                shape = RoundedCornerShape(16.dp)
+            .sonaraGlassSurface(
+                shape = cardShape,
+                tint = when {
+                    isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.56f)
+                    isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                    else -> null
+                }
             )
             .combinedClickable(onClick = onClick, onLongClick = onMoreClick)
-            .padding(10.dp)
+            .padding(9.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(artShape)
                 .background(Brush.linearGradient(listOf(palette.primary, palette.secondary))),
             contentAlignment = Alignment.Center
         ) {
@@ -444,7 +529,7 @@ fun TrackGridCard(
                 imageVector = Icons.Rounded.MusicNote,
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.72f),
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(36.dp)
             )
             if (!track.artworkUri.isNullOrBlank()) {
                 AsyncImage(
@@ -472,12 +557,22 @@ fun TrackGridCard(
                     color = Color.White
                 )
             }
-            if (isActive) {
+            if (isSelectionMode) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = null,
+                    tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .size(22.dp)
+                )
+            } else if (isActive) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
-                        .size(28.dp)
+                        .size(26.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary),
                     contentAlignment = Alignment.Center
@@ -486,15 +581,15 @@ fun TrackGridCard(
                         imageVector = Icons.Rounded.GraphicEq,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(7.dp))
         Text(
             text = track.title,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
             color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -502,7 +597,7 @@ fun TrackGridCard(
         )
         Text(
             text = track.artist,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

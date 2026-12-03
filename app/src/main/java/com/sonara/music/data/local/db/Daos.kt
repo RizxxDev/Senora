@@ -172,6 +172,9 @@ interface HistoryDao {
     @Query("SELECT * FROM play_history ORDER BY playedAt DESC")
     suspend fun getAllSnapshot(): List<PlayHistoryEntity>
 
+    @Query("SELECT playedAt FROM play_history ORDER BY playedAt DESC")
+    fun observeAllPlayTimestamps(): Flow<List<Long>>
+
     @Query(
         """
         SELECT t.* FROM tracks t
