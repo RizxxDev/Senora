@@ -5,25 +5,31 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,6 +59,8 @@ import com.sonara.music.data.local.SonaraSettings
 import com.sonara.music.domain.model.AudioQuality
 import com.sonara.music.domain.model.ListeningStats
 import com.sonara.music.domain.model.Track
+import com.sonara.music.ui.components.EmptyStateCard
+import com.sonara.music.ui.components.TrackArtwork
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -65,18 +74,19 @@ fun StatsScreen(
 ) {
     val totalHours = stats.totalListenedMs / 3_600_000.0
     val localPct = if (stats.totalPlays > 0) (stats.localPlays * 100) / stats.totalPlays else 0
+    val localFraction = if (stats.totalPlays > 0) (stats.localPlays.toFloat() / stats.totalPlays).coerceIn(0f, 1f) else 0.5f
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali")
                 }
                 Column {
                     Text("Statistik Dengar Lokal", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -102,34 +112,85 @@ fun StatsScreen(
             }
         }
 
+        // Visual Ratio Bar
+        if (stats.totalPlays > 0) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Rasio Lokal ($localPct%)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        Text("Streaming (${100 - localPct}%)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f))
+                    ) {
+                        if (localFraction > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(localFraction)
+                                    .fillMaxHeight()
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Text("TOP LAGU", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
         }
 
         if (stats.topTracks.isEmpty()) {
             item {
-                Text("Mulai putar musik untuk membangun statistik pribadimu.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                EmptyStateCard(
+                    title = "Belum ada riwayat putar",
+                    subtitle = "Mulai putar musik lokal atau streaming untuk membangun statistik pribadimu."
+                )
             }
         } else {
             itemsIndexed(stats.topTracks) { idx, row ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        .padding(12.dp),
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .clickable { onPlayTrack(row.track) }
+                        .padding(10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text("#${idx + 1}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = "#${idx + 1}",
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.width(30.dp)
+                        )
+                        TrackArtwork(
+                            artworkUri = row.track.artworkUri,
+                            title = row.track.title,
+                            size = 44.dp,
+                            cornerRadius = 10.dp
+                        )
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(row.track.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(row.track.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    OutlinedButton(onClick = { onPlayTrack(row.track) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                    FilledTonalButton(onClick = { onPlayTrack(row.track) }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
                         Text("${row.playCount}×")
                     }
                 }
@@ -144,10 +205,11 @@ fun StatsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("#${idx + 1}  ${row.artist}", fontWeight = FontWeight.Medium)
                     Text("${row.playCount}×", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
@@ -161,9 +223,9 @@ fun StatsScreen(
 private fun StatCard(title: String, value: String, subtitle: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
             .padding(14.dp)
     ) {
         Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -214,13 +276,13 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali")
                 }
                 Column {
                     Text("Pengaturan & Backup", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -235,14 +297,29 @@ fun SettingsScreen(
                 Text("Tema Aplikasi", style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(AppThemeMode.entries) { mode ->
+                        val swatchColor = when (mode) {
+                            AppThemeMode.AMOLED -> Color(0xFF000000)
+                            AppThemeMode.SOFT_DARK -> Color(0xFF14161D)
+                            AppThemeMode.MATERIAL_YOU -> Color(0xFF6750A4)
+                            AppThemeMode.LIGHT -> Color(0xFFF7F7FA)
+                        }
                         FilterChip(
                             selected = settings.themeMode == mode,
                             onClick = { onSelectTheme(mode) },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchColor)
+                                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                )
+                            },
                             label = { Text(mode.label) }
                         )
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text("Gaya Font", style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(AppFontStyle.entries) { style ->
@@ -269,7 +346,7 @@ fun SettingsScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text("Batas Auto-Cache (${cacheBytes / (1024 * 1024)} MB terpakai)", style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf(512, 1024, 2048, 5120)) { mb ->
@@ -280,6 +357,11 @@ fun SettingsScreen(
                         )
                     }
                 }
+                Text(
+                    text = "Perubahan batas cache berlaku setelah layanan pemutar dimulai ulang.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -333,6 +415,7 @@ fun SettingsScreen(
                         onValueChange = { folderInput = it },
                         placeholder = { Text("Nama folder, misal Music/FLAC") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     )
                     Button(onClick = {
@@ -346,7 +429,7 @@ fun SettingsScreen(
                             selected = true,
                             onClick = { onRemoveFolderRule(rule) },
                             label = { Text(rule) },
-                            trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Hapus") }
+                            trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Hapus") }
                         )
                     }
                 }
@@ -371,7 +454,7 @@ fun SettingsScreen(
                     ) {
                         Text("Export .zip")
                     }
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = { restoreBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -397,10 +480,10 @@ private fun SettingsCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-            .padding(14.dp),
+            .clip(RoundedCornerShape(22.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)

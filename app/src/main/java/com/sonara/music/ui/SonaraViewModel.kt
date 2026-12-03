@@ -33,6 +33,14 @@ import com.sonara.music.playback.DspState
 import com.sonara.music.playback.PlaybackController
 import com.sonara.music.playback.PlaybackUiState
 import com.sonara.music.playback.SleepTimerMode
+import com.sonara.music.ui.library.AlbumGroup
+import com.sonara.music.ui.library.ArtistGroup
+import com.sonara.music.ui.library.FolderGroup
+import com.sonara.music.ui.library.LibraryCategory
+import com.sonara.music.ui.library.LibraryGrouper
+import com.sonara.music.ui.library.LibrarySortOption
+import com.sonara.music.ui.library.LibrarySourceFilter
+import com.sonara.music.ui.library.LibraryViewMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +53,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -118,6 +127,9 @@ class SonaraViewModel @Inject constructor(
     val downloadedTracks: StateFlow<List<Track>> = libraryRepository.downloadedStreamingTracks
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val favoriteTracks: StateFlow<List<Track>> = libraryRepository.favoriteTracks
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val playlists: StateFlow<List<Playlist>> = libraryRepository.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -142,6 +154,57 @@ class SonaraViewModel @Inject constructor(
 
     private val _isScanningLocal = MutableStateFlow(false)
     val isScanningLocal: StateFlow<Boolean> = _isScanningLocal.asStateFlow()
+
+    private val _libraryCategory = MutableStateFlow(LibraryCategory.ALL)
+    val libraryCategory: StateFlow<LibraryCategory> = _libraryCategory.asStateFlow()
+
+    private val _librarySourceFilter = MutableStateFlow(LibrarySourceFilter.ALL)
+    val librarySourceFilter: StateFlow<LibrarySourceFilter> = _librarySourceFilter.asStateFlow()
+
+    private val _librarySort = MutableStateFlow(LibrarySortOption.RECENT)
+    val librarySort: StateFlow<LibrarySortOption> = _librarySort.asStateFlow()
+
+    private val _libraryViewMode = MutableStateFlow(LibraryViewMode.LIST)
+    val libraryViewMode: StateFlow<LibraryViewMode> = _libraryViewMode.asStateFlow()
+
+    val filteredLibraryTracks: StateFlow<List<Track>> = combine(
+        allTracks,
+        favoriteTracks,
+        downloadedTracks,
+        _libraryCategory,
+        _librarySourceFilter,
+        _librarySort
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val all = values[0] as List<Track>
+        @Suppress("UNCHECKED_CAST")
+        val favs = values[1] as List<Track>
+        @Suppress("UNCHECKED_CAST")
+        val downloads = values[2] as List<Track>
+        val category = values[3] as LibraryCategory
+        val source = values[4] as LibrarySourceFilter
+        val sort = values[5] as LibrarySortOption
+
+        val base = when (category) {
+            LibraryCategory.FAVORITES -> favs
+            LibraryCategory.DOWNLOADED -> downloads
+            LibraryCategory.ALL, LibraryCategory.SONGS -> LibraryGrouper.filterBySource(all, source)
+            else -> all
+        }
+        LibraryGrouper.sortTracks(base, sort)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val folderGroups: StateFlow<List<FolderGroup>> = localTracks
+        .map { LibraryGrouper.groupByFolder(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val artistGroups: StateFlow<List<ArtistGroup>> = allTracks
+        .map { LibraryGrouper.groupByArtist(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val albumGroups: StateFlow<List<AlbumGroup>> = allTracks
+        .map { LibraryGrouper.groupByAlbum(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _libraryFilter = MutableStateFlow(LibraryFilterChip.ALL)
     val libraryFilter: StateFlow<LibraryFilterChip> = _libraryFilter.asStateFlow()
@@ -218,6 +281,26 @@ class SonaraViewModel @Inject constructor(
         _libraryFilter.value = filter
     }
 
+    fun setLibraryCategory(category: LibraryCategory) {
+        _libraryCategory.value = category
+    }
+
+    fun setLibrarySourceFilter(filter: LibrarySourceFilter) {
+        _librarySourceFilter.value = filter
+    }
+
+    fun setLibrarySort(sort: LibrarySortOption) {
+        _librarySort.value = sort
+    }
+
+    fun toggleLibraryViewMode() {
+        _libraryViewMode.value = if (_libraryViewMode.value == LibraryViewMode.LIST) {
+            LibraryViewMode.GRID
+        } else {
+            LibraryViewMode.LIST
+        }
+    }
+
     fun observePlaylistTracks(playlistId: String): Flow<List<Track>> =
         libraryRepository.observePlaylistTracks(playlistId)
 
@@ -226,9 +309,19 @@ class SonaraViewModel @Inject constructor(
         playbackController.playTrack(track, queue)
     }
 
+    fun playShuffled(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val shuffled = tracks.shuffled()
+        playbackController.playTrack(shuffled.first(), shuffled)
+    }
+
     fun playNext(track: Track) {
         playbackController.addToQueueNext(track)
         emitToast("Ditambahkan ke antrean berikutnya")
+    }
+
+    fun removeFromQueue(index: Int) {
+        playbackController.removeFromQueue(index)
     }
 
     fun toggleFavorite(track: Track) {

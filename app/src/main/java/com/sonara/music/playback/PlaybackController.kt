@@ -26,6 +26,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.isActive
@@ -82,9 +84,22 @@ class PlaybackController @Inject constructor(
     private var lastHistoryLoggedTrackId: String? = null
     private var activeTrackStartElapsedMs: Long = 0L
     private var retryAttemptedTrackId: String? = null
+    @Volatile
+    private var cachedCrossfadeSeconds: Int = 3
 
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            settingsRepository.settingsFlow
+                .map { it.crossfadeSeconds }
+                .distinctUntilChanged()
+                .collect { sec ->
+                    cachedCrossfadeSeconds = sec
+                }
+        }
+    }
 
     fun connect() {
         if (controller != null || connectJob?.isActive == true) return
@@ -409,6 +424,25 @@ class PlaybackController @Inject constructor(
         }
     }
 
+    fun removeFromQueue(index: Int) {
+        val player = controller ?: return
+        val currentQueue = _uiState.value.queue
+        if (index !in currentQueue.indices || currentQueue.size <= 1) return
+
+        if (index in 0 until player.mediaItemCount) {
+            player.removeMediaItem(index)
+        }
+        val updatedQueue = currentQueue.toMutableList().apply { removeAt(index) }
+        val newIndex = player.currentMediaItemIndex.coerceIn(0, updatedQueue.lastIndex)
+        _uiState.update {
+            it.copy(
+                queue = updatedQueue,
+                currentIndex = newIndex,
+                currentTrack = updatedQueue.getOrNull(newIndex)
+            )
+        }
+    }
+
     fun toggleShuffle() {
         val player = controller ?: return
         val next = !player.shuffleModeEnabled
@@ -506,7 +540,7 @@ class PlaybackController @Inject constructor(
                     _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
 
                     // Smooth crossfade only when real duration is known and valid
-                    val crossfadeSec = settingsRepository.getSnapshot().crossfadeSeconds
+                    val crossfadeSec = cachedCrossfadeSeconds
                     if (crossfadeSec > 0 && realDur > 20_000L && player.hasNextMediaItem()) {
                         val remainingMs = realDur - pos
                         val fadeWindowMs = crossfadeSec * 1000L

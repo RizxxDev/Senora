@@ -11,7 +11,28 @@ data class LyricLine(
     val words: List<LyricWord> = emptyList(),
     val romanized: String? = null,
     val translated: String? = null
-)
+) {
+    /**
+     * Computes deterministic word-by-word progress (0f..1f) for Enhanced LRC karaoke rendering.
+     */
+    fun activeWordProgressAt(positionMs: Long, nextLineTimestampMs: Long?): List<Float> {
+        if (words.isEmpty()) return emptyList()
+        return words.indices.map { i ->
+            val start = words[i].timestampMs
+            val end = if (i + 1 < words.size) {
+                words[i + 1].timestampMs
+            } else {
+                nextLineTimestampMs?.takeIf { it > start } ?: (start + 900L)
+            }
+            val duration = (end - start).coerceAtLeast(1L)
+            when {
+                positionMs < start -> 0f
+                positionMs >= end -> 1f
+                else -> ((positionMs - start).toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+            }
+        }
+    }
+}
 
 enum class LyricsFormat {
     PLAIN,

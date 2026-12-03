@@ -20,17 +20,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,11 +85,11 @@ fun ImporterScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(16.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali")
             }
             Column {
                 Text("Impor Playlist", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -98,40 +99,59 @@ fun ImporterScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        OutlinedTextField(
-            value = state.urlInput,
-            onValueChange = onUrlChange,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Tempel link playlist publik") },
-            placeholder = { Text("https://open.spotify.com/playlist/...") },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp)
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Button(
-                onClick = onScanUrl,
-                enabled = !state.isProcessing && state.urlInput.isNotBlank(),
-                modifier = Modifier.weight(1f)
+            OutlinedTextField(
+                value = state.urlInput,
+                onValueChange = onUrlChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Tempel link playlist publik") },
+                placeholder = { Text("https://open.spotify.com/playlist/...") },
+                singleLine = true,
+                shape = RoundedCornerShape(20.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    unfocusedBorderColor = Color.Transparent
+                )
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Scan & Auto-Match")
-            }
-            OutlinedButton(
-                onClick = { fileLauncher.launch(arrayOf("*/*")) },
-                enabled = !state.isProcessing
-            ) {
-                Text("File M3U / CSV")
+                Button(
+                    onClick = onScanUrl,
+                    enabled = !state.isProcessing && state.urlInput.isNotBlank(),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Scan & Auto-Match")
+                }
+                FilledTonalButton(
+                    onClick = { fileLauncher.launch(arrayOf("*/*")) },
+                    enabled = !state.isProcessing,
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Text("File M3U / CSV")
+                }
             }
         }
 
         if (state.isProcessing) {
             Spacer(Modifier.height(12.dp))
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp))
+            )
             Spacer(Modifier.height(6.dp))
             Text(state.progressText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -150,7 +170,7 @@ fun ImporterScreen(
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Nama Playlist Hasil Impor") },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(18.dp)
             )
             Spacer(Modifier.height(10.dp))
             Text(
@@ -164,7 +184,7 @@ fun ImporterScreen(
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 12.dp)
+                contentPadding = PaddingValues(bottom = 16.dp)
             ) {
                 itemsIndexed(preview.matches) { idx, item ->
                     ImportMatchRow(
@@ -180,6 +200,7 @@ fun ImporterScreen(
                     onSavePlaylist(customPlaylistName)
                     onBack()
                 },
+                shape = RoundedCornerShape(22.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Simpan Playlist ke Library")
@@ -196,7 +217,7 @@ private fun ImportMatchRow(
 ) {
     var altMenuOpen by remember { mutableStateOf(false) }
     val borderColor = when (item.confidence) {
-        MatchConfidence.HIGH -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+        MatchConfidence.HIGH -> MaterialTheme.colorScheme.outlineVariant
         MatchConfidence.LOW -> Color(0xFFF59E0B).copy(alpha = 0.7f)
         MatchConfidence.NOT_FOUND -> MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
     }
@@ -204,9 +225,9 @@ private fun ImportMatchRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
             .padding(10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -236,7 +257,9 @@ private fun ImportMatchRow(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -250,7 +273,7 @@ private fun ImportMatchRow(
                 MatchConfidence.LOW -> Color(0xFFFBBF24)
                 MatchConfidence.NOT_FOUND -> MaterialTheme.colorScheme.error
             }
-            Text(statusText, style = MaterialTheme.typography.labelSmall, color = statusColor)
+            Text(statusText, style = MaterialTheme.typography.labelSmall, color = statusColor, fontWeight = FontWeight.SemiBold)
 
             if (item.alternatives.size > 1) {
                 Column {

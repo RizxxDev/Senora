@@ -18,47 +18,63 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sonara.music.domain.model.ListeningStats
 import com.sonara.music.domain.model.Playlist
+import com.sonara.music.domain.model.SourceType
 import com.sonara.music.domain.model.Track
+import com.sonara.music.ui.components.EmptyStateCard
+import com.sonara.music.ui.components.SectionHeader
 import com.sonara.music.ui.components.TrackArtwork
 import com.sonara.music.ui.components.TrackRowItem
+import com.sonara.music.ui.theme.LocalSonaraIsDarkTheme
 import java.util.Calendar
+
+private enum class HomeQuickFilter(val label: String) {
+    ALL("Semua"),
+    LOCAL("Lokal"),
+    STREAMING("Streaming"),
+    FAVORITE("Favorit")
+}
 
 @Composable
 fun HomeScreen(
-    quickPicks: List<Track>,
+    allTracks: List<Track>,
     recentlyPlayed: List<Track>,
     pinnedPlaylists: List<Playlist>,
     trendingTracks: List<Track>,
     stats: ListeningStats,
     activeTrackId: String?,
+    dspEnabled: Boolean,
     onPlayTrack: (Track, List<Track>) -> Unit,
-    onPlayNext: (Track) -> Unit,
-    onAddToPlaylist: (Track) -> Unit,
-    onToggleDownload: (Track) -> Unit,
-    onExportTrack: (Track) -> Unit,
+    onOpenTrackMenu: (Track) -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenEq: () -> Unit,
     onOpenStats: () -> Unit,
@@ -66,22 +82,40 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onRefreshTrending: () -> Unit
 ) {
-    val greeting = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-        in 5..10 -> "Selamat pagi"
-        in 11..14 -> "Selamat siang"
-        in 15..18 -> "Selamat sore"
-        else -> "Selamat malam"
+    val greeting = remember {
+        when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+            in 5..10 -> "Selamat pagi"
+            in 11..14 -> "Selamat siang"
+            in 15..18 -> "Selamat sore"
+            else -> "Selamat malam"
+        }
     }
+
+    var quickFilter by remember { mutableStateOf(HomeQuickFilter.ALL) }
+
+    val quickPicks = remember(quickFilter, recentlyPlayed, allTracks) {
+        val base = (recentlyPlayed + allTracks).distinctBy { it.id }
+        when (quickFilter) {
+            HomeQuickFilter.ALL -> base
+            HomeQuickFilter.LOCAL -> base.filter { it.sourceType == SourceType.LOCAL }
+            HomeQuickFilter.STREAMING -> base.filter { it.sourceType != SourceType.LOCAL }
+            HomeQuickFilter.FAVORITE -> base.filter { it.isFavorite }
+        }.take(16)
+    }
+
+    val isDark = LocalSonaraIsDarkTheme.current
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 148.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        contentPadding = PaddingValues(top = 14.dp, bottom = 180.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // Header
+        // Clean Top Bar
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -97,42 +131,78 @@ fun HomeScreen(
                         fontWeight = FontWeight.Bold
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HeaderIconCircle(Icons.Default.Equalizer, "Equalizer", onOpenEq)
-                    HeaderIconCircle(Icons.Default.BarChart, "Statistik", onOpenStats)
-                    HeaderIconCircle(Icons.Default.Settings, "Pengaturan", onOpenSettings)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HeaderIconCircle(
+                        icon = Icons.Rounded.Equalizer,
+                        contentDescription = "Equalizer",
+                        showActiveDot = dspEnabled,
+                        onClick = onOpenEq
+                    )
+                    HeaderIconCircle(
+                        icon = Icons.Rounded.BarChart,
+                        contentDescription = "Statistik",
+                        onClick = onOpenStats
+                    )
+                    HeaderIconCircle(
+                        icon = Icons.Rounded.Settings,
+                        contentDescription = "Pengaturan",
+                        onClick = onOpenSettings
+                    )
                 }
             }
         }
 
-        // Quick Picks 2-column grid
-        if (quickPicks.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Quick Picks", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("Lokal & Riwayat", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    val pairs = quickPicks.take(6).chunked(2)
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        pairs.forEach { rowItems ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                rowItems.forEach { track ->
-                                    QuickPickTile(
-                                        track = track,
-                                        isActive = track.id == activeTrackId,
-                                        onClick = { onPlayTrack(track, quickPicks) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+        // Quick Filter Chips
+        item {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(HomeQuickFilter.entries) { filter ->
+                    FilterChip(
+                        selected = quickFilter == filter,
+                        onClick = { quickFilter = filter },
+                        label = { Text(filter.label) }
+                    )
+                }
+            }
+        }
+
+        // Quick Picks — Metrolist 4-Row Horizontal Pager
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionHeader(
+                    title = "Quick Picks",
+                    subtitle = "Koleksi cepat untuk langsung diputar",
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+
+                if (quickPicks.isEmpty()) {
+                    EmptyStateCard(
+                        title = "Belum ada lagu di filter ini",
+                        subtitle = "Scan musik lokal atau cari lagu dari YouTube, SoundCloud, & Bandcamp.",
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                } else {
+                    val pages = remember(quickPicks) { quickPicks.chunked(4) }
+                    val pagerState = rememberPagerState(pageCount = { pages.size })
+                    HorizontalPager(
+                        state = pagerState,
+                        contentPadding = PaddingValues(start = 16.dp, end = 28.dp),
+                        pageSpacing = 12.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { pageIndex ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            pages[pageIndex].forEach { track ->
+                                TrackRowItem(
+                                    track = track,
+                                    isActive = track.id == activeTrackId,
+                                    onClick = { onPlayTrack(track, quickPicks) },
+                                    onMoreClick = { onOpenTrackMenu(track) }
+                                )
                             }
                         }
                     }
@@ -140,55 +210,30 @@ fun HomeScreen(
             }
         }
 
-        // Pinned Playlists + Import shortcut
+        // Pinned Playlists Carousel
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Pinned Playlists", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable(onClick = onOpenImporter)
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.PlaylistAdd,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            "Impor",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionHeader(
+                    title = "Playlist Pilihan",
+                    subtitle = "Campuran lokal & streaming",
+                    actionLabel = "Impor",
+                    onActionClick = onOpenImporter,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
 
                 if (pinnedPlaylists.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .clickable(onClick = onOpenImporter)
-                            .padding(16.dp)
-                    ) {
-                        Text(
-                            text = "Belum ada playlist. Ketuk untuk impor dari Spotify, YouTube, SoundCloud, M3U, atau CSV.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    EmptyStateCard(
+                        title = "Belum ada playlist",
+                        subtitle = "Impor dari Spotify publik, YouTube, SoundCloud, M3U, atau CSV.",
+                        actionLabel = "Impor Playlist",
+                        onAction = onOpenImporter,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                 } else {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         items(pinnedPlaylists, key = { it.id }) { pl ->
                             PlaylistCard(playlist = pl, onClick = { onOpenPlaylist(pl) })
                         }
@@ -197,47 +242,53 @@ fun HomeScreen(
             }
         }
 
-        // Local Listening Stats Summary Card
+        // Adaptive Listening Stats Summary Banner
         item {
             val hours = stats.totalListenedMs / 3_600_000.0
             val topArtist = stats.topArtists.firstOrNull()?.artist ?: "—"
+            val bannerBrush = if (isDark) {
+                Brush.linearGradient(listOf(Color(0xFF3B0764), Color(0xFF701A75), Color(0xFF1E1B4B)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFFF3E8FF), Color(0xFFFCE7F3), Color(0xFFE0E7FF)))
+            }
+            val titleTint = if (isDark) Color(0xFFF5D0FE) else Color(0xFF701A75)
+            val subTint = if (isDark) Color.White.copy(alpha = 0.72f) else Color(0xFF3F3F46)
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFF2E1065), Color(0xFF701A75), Color(0xFF18181B))
-                        )
-                    )
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(bannerBrush)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
                     .clickable(onClick = onOpenStats)
                     .padding(16.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "STATISTIK DENGAR LOKAL",
+                            text = "STATISTIK DENGAR LOKAL",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFF0ABFC),
+                            color = titleTint,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Detail ›",
+                            text = "Detail ›",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.7f)
+                            color = subTint
                         )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        StatMiniPill("%.1fj".format(hours), "Durasi", Modifier.weight(1f))
-                        StatMiniPill("${stats.totalPlays}", "Putar", Modifier.weight(1f))
-                        StatMiniPill(topArtist, "Top Artis", Modifier.weight(1.3f))
+                        StatMiniPill("%.1fj".format(hours), "Durasi", isDark, Modifier.weight(1f))
+                        StatMiniPill("${stats.totalPlays}", "Putar", isDark, Modifier.weight(1f))
+                        StatMiniPill(topArtist, "Top Artis", isDark, Modifier.weight(1.3f))
                     }
                 }
             }
@@ -246,25 +297,28 @@ fun HomeScreen(
         // Recently Played
         if (recentlyPlayed.isNotEmpty()) {
             item {
-                Text("Baru Diputar", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                SectionHeader(
+                    title = "Baru Diputar",
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
             }
-            items(recentlyPlayed.take(5), key = { "recent_${it.id}" }) { track ->
+            items(recentlyPlayed.take(6), key = { "recent_${it.id}" }) { track ->
                 TrackRowItem(
                     track = track,
                     isActive = track.id == activeTrackId,
                     onClick = { onPlayTrack(track, recentlyPlayed) },
-                    onPlayNext = { onPlayNext(track) },
-                    onAddToPlaylist = { onAddToPlaylist(track) },
-                    onToggleDownload = { onToggleDownload(track) },
-                    onExportToMusic = { onExportTrack(track) }
+                    onMoreClick = { onOpenTrackMenu(track) },
+                    modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }
         }
 
-        // Optional Trending via NewPipe
+        // Trending via NewPipe
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -273,7 +327,7 @@ fun HomeScreen(
                     Text("YouTube & SoundCloud", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = onRefreshTrending) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Muat Ulang")
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Muat Ulang")
                 }
             }
         }
@@ -281,9 +335,10 @@ fun HomeScreen(
         if (trendingTracks.isEmpty()) {
             item {
                 Text(
-                    "Ketuk muat ulang atau cari lagu di tab Search untuk mulai streaming.",
+                    text = "Ketuk muat ulang atau cari lagu di tab Search untuk mulai streaming.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
         } else {
@@ -292,10 +347,8 @@ fun HomeScreen(
                     track = track,
                     isActive = track.id == activeTrackId,
                     onClick = { onPlayTrack(track, trendingTracks) },
-                    onPlayNext = { onPlayNext(track) },
-                    onAddToPlaylist = { onAddToPlaylist(track) },
-                    onToggleDownload = { onToggleDownload(track) },
-                    onExportToMusic = { onExportTrack(track) }
+                    onMoreClick = { onOpenTrackMenu(track) },
+                    modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }
         }
@@ -304,62 +357,28 @@ fun HomeScreen(
 
 @Composable
 private fun HeaderIconCircle(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     contentDescription: String,
+    showActiveDot: Boolean = false,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(40.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(20.dp))
-    }
-}
-
-@Composable
-private fun QuickPickTile(
-    track: Track,
-    isActive: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-            )
-            .border(
-                1.dp,
-                if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                RoundedCornerShape(14.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        TrackArtwork(artworkUri = track.artworkUri, title = track.title, size = 44.dp, cornerRadius = 10.dp)
-        Spacer(Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                track.title,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                track.artist,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        if (showActiveDot) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(7.dp)
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
             )
         }
     }
@@ -369,23 +388,23 @@ private fun QuickPickTile(
 private fun PlaylistCard(playlist: Playlist, onClick: () -> Unit) {
     Column(
         modifier = Modifier
-            .width(138.dp)
+            .width(148.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .padding(10.dp)
     ) {
         TrackArtwork(
             artworkUri = playlist.coverUri,
             title = playlist.name,
-            size = 118.dp,
-            cornerRadius = 12.dp
+            size = 128.dp,
+            cornerRadius = 13.dp
         )
         Spacer(Modifier.height(8.dp))
         Text(
             text = playlist.name,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -399,26 +418,35 @@ private fun PlaylistCard(playlist: Playlist, onClick: () -> Unit) {
 }
 
 @Composable
-private fun StatMiniPill(value: String, label: String, modifier: Modifier = Modifier) {
+private fun StatMiniPill(
+    value: String,
+    label: String,
+    isDark: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val bg = if (isDark) Color.Black.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.72f)
+    val valueColor = if (isDark) Color.White else Color(0xFF18181B)
+    val labelColor = if (isDark) Color.White.copy(alpha = 0.72f) else Color(0xFF52525B)
+
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black.copy(alpha = 0.35f))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = value,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = Color.White,
+            color = valueColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.7f)
+            color = labelColor
         )
     }
 }
